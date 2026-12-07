@@ -1,0 +1,473 @@
+#-------------------------------------------------------------------------------
+# Workflow configuration
+#-------------------------------------------------------------------------------
+
+# Reusable workflow, called by the 'contribs_builder.yml' manual workflow.
+# Builds a software bundle for every target (one job per OS family, one matrix entry per target),
+# then merges the target archives into a single bundle archive.
+#
+# Bundle format:
+# - 'software,software'                 generic builder (contribs_builder.py)
+# - 'software,software (Qt x.y.z)'      Qt builder (contribs_builder_qt.py), against that Qt version
+
+name: "Builder"
+on:
+  workflow_call:
+    inputs:
+      bundle:
+        description: "Software bundle to build ('software,software' or 'software,software (Qt x.y.z)')"
+        type: string
+        required: true
+
+#-------------------------------------------------------------------------------
+# Define build settings
+#-------------------------------------------------------------------------------
+
+env:
+  QT_MODULES: "qtwebsockets qtpositioning qtlocation"
+  ANDROID_NDK_VERSION: "28.2.13676358"
+  RETENTION_DAYS: 7
+
+#-------------------------------------------------------------------------------
+# Workflow jobs
+#-------------------------------------------------------------------------------
+
+jobs:
+  ## Bundle ####################################################################
+  bundle:
+    name: "Resolve bundle"
+    runs-on: ubuntu-24.04
+    outputs:
+      name: ${{ steps.bundle.outputs.name }}
+      builder: ${{ steps.bundle.outputs.builder }}
+      builder_args: ${{ steps.bundle.outputs.builder_args }}
+      softwares: ${{ steps.bundle.outputs.softwares }}
+      qt_version: ${{ steps.bundle.outputs.qt_version }}
+    steps:
+      # Resolve builder, softwares & Qt version from the bundle
+      - name: Resolve bundle
+        id: bundle
+        env:
+          BUNDLE: ${{ inputs.bundle }}
+        run: |
+             re='^([A-Za-z0-9_,-]+)( \(Qt ([0-9.]+)\))?$'
+             if [[ ! "$BUNDLE" =~ $re ]]; then
+               echo "::error::invalid bundle '$BUNDLE', expected 'software,software' or 'software,software (Qt x.y.z)'"
+               exit 1
+             fi
+             softwares="${BASH_REMATCH[1]}"
+             qt_version="${BASH_REMATCH[3]}"
+             name="${softwares//,/-}"
+             if [ -n "$qt_version" ]; then
+               builder="contribs_builder_qt.py"
+               builder_args="--deploy --qt-version $qt_version"
+               name="${name}_qt${qt_version}"
+             else
+               builder="contribs_builder.py"
+               builder_args="--deploy"
+             fi
+             echo "name=$name" >> $GITHUB_OUTPUT
+             echo "builder=$builder" >> $GITHUB_OUTPUT
+             echo "builder_args=$builder_args" >> $GITHUB_OUTPUT
+             echo "softwares=$softwares" >> $GITHUB_OUTPUT
+             echo "qt_version=$qt_version" >> $GITHUB_OUTPUT
+             echo "> bundle '$name': $builder $builder_args --softwares $softwares"
+
+  ## GNU/Linux build ###########################################################
+  build-linux:
+    name: "Linux build (${{ matrix.target }})"
+    needs: bundle
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04,     target: linux_x86_64, qt_host: linux,       qt_arch: linux_gcc_64 }
+          - { runner: ubuntu-24.04-arm, target: linux_arm64,  qt_host: linux_arm64, qt_arch: linux_gcc_arm64 }
+    env:
+      TARGET: ${{ matrix.target }}
+      BUILDER: ${{ needs.bundle.outputs.builder }}
+      BUILDER_ARGS: ${{ needs.bundle.outputs.builder_args }}
+      SOFTWARES: ${{ needs.bundle.outputs.softwares }}
+      QT_VERSION: ${{ needs.bundle.outputs.qt_version }}
+    steps:
+      # Checkout repository
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # Setup Python
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+
+      # Install dependencies (from package manager)
+      - name: Install dependencies (from package manager)
+        run: |
+             sudo apt-get update;
+             sudo apt-get install cmake ninja-build pkgconf libtool automake autoconf autopoint gettext -y;
+             sudo apt-get install libgl1-mesa-dev libxkbcommon-x11-dev libx11-xcb-dev libzstd-dev libudev-dev -y;
+
+      # Install Qt
+      - name: Install Qt
+        if: ${{ env.QT_VERSION != '' }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: ${{ matrix.qt_host }}
+          arch: ${{ matrix.qt_arch }}
+          modules: ${{ env.QT_MODULES }}
+
+      # Setup env
+      - name: Setup env
+        run: |
+             python --version
+             cmake --version
+             ninja --version
+
+      # Build contribs
+      - name: Build contribs
+        run: |
+             mkdir -p contribs && cd contribs
+             python ../$BUILDER $BUILDER_ARGS --targets "$TARGET" --softwares "$SOFTWARES"
+
+      # Upload target archive (merged into the bundle archive by the 'package' job)
+      - name: Upload target archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: target-${{ env.TARGET }}
+          path: contribs/deploy/*.tar.xz
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 1
+
+  ## macOS build ###############################################################
+  build-macos:
+    name: "macOS build"
+    needs: bundle
+    runs-on: macos-26
+    env:
+      TARGET: macos
+      BUILDER: ${{ needs.bundle.outputs.builder }}
+      BUILDER_ARGS: ${{ needs.bundle.outputs.builder_args }}
+      SOFTWARES: ${{ needs.bundle.outputs.softwares }}
+      QT_VERSION: ${{ needs.bundle.outputs.qt_version }}
+    steps:
+      # Checkout repository
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # Setup Python
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+
+      # Install dependencies (from package manager)
+      - name: Install dependencies (from package manager)
+        run: |
+             brew install ninja automake autoconf libtool pkg-config gettext
+
+      # Install Qt
+      - name: Install Qt
+        if: ${{ env.QT_VERSION != '' }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          modules: ${{ env.QT_MODULES }}
+
+      # Setup env
+      - name: Setup env
+        run: |
+             python --version
+             cmake --version
+             ninja --version
+
+      # Build contribs
+      - name: Build contribs
+        run: |
+             mkdir -p contribs && cd contribs
+             python ../$BUILDER $BUILDER_ARGS --targets "$TARGET" --softwares "$SOFTWARES"
+
+      # Upload target archive (merged into the bundle archive by the 'package' job)
+      - name: Upload target archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: target-${{ env.TARGET }}
+          path: contribs/deploy/*.tar.xz
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 1
+
+  ## Windows build #############################################################
+  build-windows:
+    name: "Windows build (${{ matrix.target }})"
+    needs: bundle
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2022,   target: msvc2022,       qt_host: windows,       qt_arch: win64_msvc2022_64,    msvc_arch: x86_64 }
+          - { runner: windows-11-arm, target: msvc2022_arm64, qt_host: windows_arm64, qt_arch: win64_msvc2022_arm64, msvc_arch: arm64 }
+    env:
+      TARGET: ${{ matrix.target }}
+      BUILDER: ${{ needs.bundle.outputs.builder }}
+      BUILDER_ARGS: ${{ needs.bundle.outputs.builder_args }}
+      SOFTWARES: ${{ needs.bundle.outputs.softwares }}
+      QT_VERSION: ${{ needs.bundle.outputs.qt_version }}
+    steps:
+      # Checkout repository
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # Setup Python
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+
+      # Configure MSVC
+      - name: Configure MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc_arch }}
+
+      # Install Qt
+      - name: Install Qt
+        if: ${{ env.QT_VERSION != '' }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: ${{ matrix.qt_host }}
+          arch: ${{ matrix.qt_arch }}
+          modules: ${{ env.QT_MODULES }}
+
+      # Setup env
+      - name: Setup env
+        run: |
+             python --version
+             cmake --version
+             ninja --version
+
+      # Build contribs (from cmd, so the git bash 'link' doesn't shadow the MSVC linker)
+      - name: Build contribs
+        shell: cmd
+        run: |
+             if not exist contribs mkdir contribs
+             cd contribs
+             python ..\%BUILDER% %BUILDER_ARGS% --targets %TARGET% --softwares %SOFTWARES%
+
+      # Upload target archive (merged into the bundle archive by the 'package' job)
+      - name: Upload target archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: target-${{ env.TARGET }}
+          path: contribs/deploy/*.tar.xz
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 1
+
+  ## iOS build #################################################################
+  build-ios:
+    name: "iOS build (${{ matrix.target }})"
+    needs: bundle
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        # Qt modules are built from the 'ios' Qt kit only, generic libraries also for the simulator
+        target: ${{ fromJSON(needs.bundle.outputs.qt_version != '' && '["ios"]' || '["ios", "ios_simulator"]') }}
+    env:
+      TARGET: ${{ matrix.target }}
+      BUILDER: ${{ needs.bundle.outputs.builder }}
+      BUILDER_ARGS: ${{ needs.bundle.outputs.builder_args }}
+      SOFTWARES: ${{ needs.bundle.outputs.softwares }}
+      QT_VERSION: ${{ needs.bundle.outputs.qt_version }}
+    steps:
+      # Checkout repository
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # Setup Python
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+
+      # Install dependencies (from package manager)
+      - name: Install dependencies (from package manager)
+        run: |
+             brew install ninja automake autoconf libtool pkg-config gettext
+
+      # Install Qt (desktop & iOS)
+      - name: Install Qt (desktop & iOS)
+        if: ${{ env.QT_VERSION != '' }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: 'mac'
+          target: 'ios'
+          modules: ${{ env.QT_MODULES }}
+          extra: '--autodesktop'
+
+      # Setup env
+      - name: Setup env
+        run: |
+             python --version
+             cmake --version
+             ninja --version
+
+      # Build contribs
+      - name: Build contribs
+        run: |
+             mkdir -p contribs && cd contribs
+             python ../$BUILDER $BUILDER_ARGS --targets "$TARGET" --softwares "$SOFTWARES"
+
+      # Upload target archive (merged into the bundle archive by the 'package' job)
+      - name: Upload target archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: target-${{ env.TARGET }}
+          path: contribs/deploy/*.tar.xz
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 1
+
+  ## Android build #############################################################
+  build-android:
+    name: "Android build (${{ matrix.target }})"
+    needs: bundle
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: android_armv8,  qt_arch: android_arm64_v8a }
+          - { target: android_armv7,  qt_arch: android_armv7 }
+          - { target: android_x86_64, qt_arch: android_x86_64 }
+          - { target: android_x86,    qt_arch: android_x86 }
+    env:
+      TARGET: ${{ matrix.target }}
+      BUILDER: ${{ needs.bundle.outputs.builder }}
+      BUILDER_ARGS: ${{ needs.bundle.outputs.builder_args }}
+      SOFTWARES: ${{ needs.bundle.outputs.softwares }}
+      QT_VERSION: ${{ needs.bundle.outputs.qt_version }}
+    steps:
+      # Checkout repository
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # Setup Python
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+
+      # Install dependencies (from package manager)
+      - name: Install dependencies (from package manager)
+        run: |
+             sudo apt-get update;
+             sudo apt-get install cmake ninja-build pkgconf libtool automake autoconf autopoint gettext -y;
+
+      # Java environment (already installed in 'ubuntu-24.04')
+      #- name: Setup Java environment
+      #  uses: actions/setup-java@v6
+      #  with:
+      #    distribution: 'temurin'
+      #    java-version: '17'
+
+      # Setup Android environment (SDK / NDK / tools)
+      - name: Setup Android environment
+        uses: android-actions/setup-android@v4
+      - name: Setup Android environment (sdkmanager)
+        run: |
+             sdkmanager "platforms;android-36"
+             sdkmanager "ndk;${{ env.ANDROID_NDK_VERSION }}"
+             sdkmanager "build-tools;36.1.0"
+             echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/${{ env.ANDROID_NDK_VERSION }}" >> $GITHUB_ENV
+
+      # Install Qt (desktop & Android)
+      - name: Install Qt (desktop)
+        if: ${{ env.QT_VERSION != '' }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+
+      - name: Install Qt (Android)
+        if: ${{ env.QT_VERSION != '' }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: 'all_os'
+          target: 'android'
+          arch: ${{ matrix.qt_arch }}
+          modules: ${{ env.QT_MODULES }}
+
+      # Setup env
+      - name: Setup env
+        run: |
+             python --version
+             cmake --version
+             ninja --version
+
+      # Build contribs
+      - name: Build contribs
+        run: |
+             mkdir -p contribs && cd contribs
+             python ../$BUILDER $BUILDER_ARGS --targets "$TARGET" --softwares "$SOFTWARES"
+
+      # Upload target archive (merged into the bundle archive by the 'package' job)
+      - name: Upload target archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: target-${{ env.TARGET }}
+          path: contribs/deploy/*.tar.xz
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 1
+
+  ## Bundle archive ############################################################
+  package:
+    name: "Bundle archive"
+    needs: [bundle, build-linux, build-macos, build-windows, build-ios, build-android]
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write # delete the target archives, once merged
+    env:
+      BUNDLE_NAME: ${{ needs.bundle.outputs.name }}
+    steps:
+      # Download target archives
+      - name: Download target archives
+        uses: actions/download-artifact@v8
+        with:
+          pattern: target-*
+          path: targets/
+          merge-multiple: true
+
+      # Merge target archives into the bundle archive
+      - name: Create bundle archive
+        run: |
+             mkdir -p "bundle/$BUNDLE_NAME"
+             for archive in targets/*.tar.xz; do
+               tar -xJf "$archive" -C "bundle/$BUNDLE_NAME"
+             done
+             ls -1 "bundle/$BUNDLE_NAME"
+             tar -cJf "$BUNDLE_NAME.tar.xz" -C bundle "$BUNDLE_NAME"
+
+      # Upload bundle archive
+      - name: Upload bundle archive
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.BUNDLE_NAME }}.tar.xz
+          archive: false
+          retention-days: ${{ env.RETENTION_DAYS }}
+
+      # Delete target archives (merged into the bundle archive)
+      - name: Delete target archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+             for id in $(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --paginate --jq '.artifacts[] | select(.name | startswith("target-")) | .id'); do
+               gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"
+             done

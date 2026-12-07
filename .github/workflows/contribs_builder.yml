@@ -1,0 +1,38 @@
+#-------------------------------------------------------------------------------
+# Workflow configuration
+#-------------------------------------------------------------------------------
+
+# Contribs builder, with workflow_dispatch actions, launched manually from the Actions tab.
+# Builds the selected software bundle for every OS, the result is a single archive, uploaded as an artifact and kept 7 days.
+
+name: "Contribs Builder"
+run-name: "Contribs: ${{ inputs.bundle }}"
+on:
+  workflow_dispatch:
+    inputs:
+      # Bundle format:
+      # - 'software,software'               generic builder (contribs_builder.py)
+      # - 'software,software (Qt x.y.z)'    Qt builder (contribs_builder_qt.py), against that Qt version
+      bundle:
+        description: "Software bundle"
+        type: choice
+        options:
+          - "qtmqtt,qtconnectivity (Qt 6.10.3)"
+          - "maplibre-plugin (Qt 6.10.3)"
+          - "mbedtls"
+          - "libusb,libmtp"
+          - "libexif,taglib,minivideo"
+
+#-------------------------------------------------------------------------------
+# Workflow jobs
+#-------------------------------------------------------------------------------
+
+jobs:
+  build:
+    name: "Contribs"
+    uses: ./.github/workflows/build.yml
+    permissions:
+      contents: read
+      actions: write # delete the per-target artifacts, once merged into the bundle archive
+    with:
+      bundle: ${{ inputs.bundle }}
