@@ -1,5 +1,15 @@
 ## Contribs script
 
+### Targets
+
+> https://doc.qt.io/qt-6.8/supported-platforms.html
+
+- Linux (Ubuntu 22.04+)
+- macOS 12+
+- Windows 10+
+- iOS 16+
+- Android 9+ (API 28+)
+
 ### contribs_builder_qt.py
 
 - maplibre-plugin

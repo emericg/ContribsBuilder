@@ -4,9 +4,9 @@ import os
 import sys
 import platform
 
-if sys.version_info < (3, 6):
-    print("This script NEEDS Python 3.6. Run it with 'python3 contribs.py'")
-    sys.exit()
+if sys.version_info < (3, 9):
+    print("This script NEEDS Python 3.9 or later. Run it with 'python3 %s'" % os.path.basename(sys.argv[0]))
+    sys.exit(1)
 
 if os.path.basename(os.getcwd()) != "contribs":
     print("This script SHOULD be run from the contribs/ directory")
@@ -36,12 +36,12 @@ print("")
 
 targets = ['linux', 'linux_x86_64', 'linux_arm64',
            'macos', 'macos_x86_64', 'macos_arm64',
-           'msvc2019', 'msvc2022', 'msvc2026',
+           'msvc2022', 'msvc2026',
            'android_armv8', 'android_armv7', 'android_x86_64', 'android_x86',
            'ios', 'ios_simulator']
 
-softwares = []
-#softwares = ['mbedtls', 'libusb', 'libmtp', 'libexif', 'taglib', 'minivideo']
+softwares = ['mbedtls', 'libusb', 'libmtp',
+             'libexif', 'taglib', 'minivideo']
 
 print("> targets available:")
 print(str(targets))
@@ -63,12 +63,12 @@ print(str(softwares))
 # brew install libudev utf8cpp (for libusb)
 # brew install iconv gettext (for libexif)
 # brew link --force gettext (for libexif)
-# xcode (13+)
+# xcode (15+)
 
 ## Windows:
 # python3 (https://www.python.org/downloads/)
 # cmake (https://cmake.org/download/)
-# MSVC (2019+)
+# MSVC (2022+)
 
 ## HOST ########################################################################
 
@@ -83,7 +83,7 @@ print(str(softwares))
 # Cross compilation (from Linux or macOS):
 # - Android (armv7, armv8, x86, x86_64)
 # Cross compilation (from macOS):
-# - iOS (unified, simulator)
+# - iOS (device, simulator)
 
 OS_NAME = os.name
 OS_HOST = platform.system()
@@ -141,17 +141,23 @@ elif os.getenv('QT_ROOT_DIR', ''):
 # try autodetection
 ANDROID_SDK_ROOT = os.getenv('ANDROID_SDK_ROOT', '')
 ANDROID_NDK_ROOT = os.getenv('ANDROID_NDK_ROOT', '')
+ANDROID_API_LEVEL = "28"
+
+IOS_DEPLOYMENT_TARGET = "16.0"
 
 MSVC_GEN_VER = ""
 
+JOBS = CPU_COUNT
+
 ## ARGUMENTS ###################################################################
 
-parser = argparse.ArgumentParser(prog='contribs.py',
+parser = argparse.ArgumentParser(prog='contribs_builder.py',
                                  description='',
                                  formatter_class=argparse.RawTextHelpFormatter)
 
 parser.add_argument('-c', '--clean', help="clean everything and exit (downloaded files and all temporary directories)", action='store_true')
 parser.add_argument('-r', '--rebuild', help="rebuild the contribs even if already built", action='store_true')
+parser.add_argument('-j', '--jobs', dest='jobs', type=int, help="number of parallel build jobs (default: all CPU cores)")
 parser.add_argument('--targets', dest='targets', help="specify target(s) platforms")
 parser.add_argument('--softwares', dest='softwares', help="specify software(s) to build")
 parser.add_argument('--qt-version', dest='qtversion', help="specify a Qt version to use")
@@ -165,6 +171,8 @@ if len(sys.argv) > 1:
         clean = result.clean
     if result.rebuild:
         rebuild = result.rebuild
+    if result.jobs:
+        JOBS = result.jobs
     if result.targets:
         targets_selected = result.targets.split(',')
     if result.softwares:
@@ -218,9 +226,6 @@ if len(targets_selected):
     if "macos_x86_64" in targets_selected: TARGETS.append(["macOS", "x86_64", "macos"])
     if "macos_arm64" in targets_selected: TARGETS.append(["macOS", "arm64", "macos"])
 
-    if "msvc2019" in targets_selected:
-        MSVC_GEN_VER = "Visual Studio 16 2019"
-        TARGETS.append(["windows", "x86_64", "msvc2019_64"])
     if "msvc2022" in targets_selected:
         MSVC_GEN_VER = "Visual Studio 17 2022"
         TARGETS.append(["windows", "x86_64", "msvc2022_64"])
@@ -233,9 +238,7 @@ if len(targets_selected):
     if "android_x86_64" in targets_selected: TARGETS.append(["android", "x86_64", "android_x86_64"])
     if "android_x86" in targets_selected: TARGETS.append(["android", "x86", "android_x86"])
 
-    if "ios" in targets_selected: TARGETS.append(["iOS", "unified", "ios"])
-    if "ios_armv7" in targets_selected: TARGETS.append(["iOS", "armv7", "ios"])
-    if "ios_armv8" in targets_selected: TARGETS.append(["iOS", "armv8", "ios"])
+    if "ios" in targets_selected: TARGETS.append(["iOS", "arm64", "ios"])
     if "ios_simulator" in targets_selected: TARGETS.append(["iOS", "simulator", "ios"])
 
 # > using auto-selection
@@ -244,20 +247,17 @@ if len(TARGETS) == 0:
 
     if OS_HOST == "Linux":
         TARGETS.append(["linux", "x86_64", "gcc_64"])
+        #TARGETS.append(["linux_x86_64", "x86_64", "gcc_64"])
+        #TARGETS.append(["linux_arm64", "arm64", "gcc_arm64"])
         #TARGETS.append(["windows", "x86_64", ""]) # Windows cross compilation
 
     if OS_HOST == "Darwin":
         TARGETS.append(["macOS", "unified", "macos"])
-        TARGETS.append(["iOS", "unified", "ios"])
+        TARGETS.append(["iOS", "arm64", "ios"])
+        TARGETS.append(["iOS", "simulator", "ios"])
 
     if OS_HOST == "Windows":
-        if "16.0" in os.getenv('VisualStudioVersion', ''):
-            MSVC_GEN_VER = "Visual Studio 16 2019"
-            TARGETS.append(["windows", "x86_64", "msvc2019_64"])
-        elif "17.0" in os.getenv('VisualStudioVersion', ''):
-            MSVC_GEN_VER = "Visual Studio 17 2022"
-            TARGETS.append(["windows", "x86_64", "msvc2022_64"])
-        elif "18.0" in os.getenv('VisualStudioVersion', ''):
+        if "18.0" in os.getenv('VisualStudioVersion', ''):
             MSVC_GEN_VER = "Visual Studio 18 2026"
             TARGETS.append(["windows", "x86_64", "msvc2026_64"])
         else:
@@ -280,29 +280,7 @@ print("SOFTWARES selected:\n" + str(softwares_selected) + "\n")
 
 ## DOWNLOAD TOOLS ##############################################################
 
-## Android OpenSSL (version: git)
-for TARGET in TARGETS:
-    if TARGET[0] == "android":
-        FILE_androidopenssl = "android_openssl-master.zip"
-        DIR_androidopenssl = "android_openssl"
-
-        if not os.path.exists(src_dir + FILE_androidopenssl):
-            print("> Downloading " + FILE_androidopenssl + "...")
-            urllib.request.urlretrieve("https://github.com/KDAB/android_openssl/archive/master.zip", src_dir + FILE_androidopenssl)
-        if not os.path.isdir("env/" + DIR_androidopenssl):
-            zipSSL = zipfile.ZipFile(src_dir + FILE_androidopenssl)
-            zipSSL.extractall("env/")
-
-## linuxdeploy (version: git)
-for TARGET in TARGETS:
-    if TARGET[0] == "linux":
-        FILE_linuxdeploy = "linuxdeploy-x86_64.AppImage"
-        if not os.path.exists(deploy_dir + FILE_linuxdeploy):
-            print("> Downloading " + FILE_linuxdeploy + "...")
-            urllib.request.urlretrieve("https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/" + FILE_linuxdeploy, deploy_dir + FILE_linuxdeploy)
-            urllib.request.urlretrieve("https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage", deploy_dir + "linuxdeploy-plugin-appimage-x86_64.AppImage")
-            urllib.request.urlretrieve("https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage", deploy_dir + "linuxdeploy-plugin-qt-x86_64.AppImage")
-            urllib.request.urlretrieve("https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gstreamer/master/linuxdeploy-plugin-gstreamer.sh", deploy_dir + "linuxdeploy-plugin-gstreamer.sh")
+# Not needed ATM
 
 ## DOWNLOAD SOFTWARES ##########################################################
 
@@ -378,11 +356,8 @@ for TARGET in TARGETS:
     qt6_dir = QT_DIRECTORY + "/" + QT_VERSION + "/" + QT_TARGET + "/"
     qt6_bin_dir = QT_DIRECTORY + "/" + QT_VERSION + "/" + QT_TARGET + "/bin/"
 
-    try:
-        os.makedirs(build_dir)
-        os.makedirs(env_dir)
-    except:
-        print() # who cares
+    os.makedirs(build_dir, exist_ok=True)
+    os.makedirs(stage_dir, exist_ok=True)
 
     print("> TARGET : " + str(TARGET))
     print("- build_dir : " + build_dir)
@@ -411,27 +386,20 @@ for TARGET in TARGETS:
     if OS_HOST == "Darwin":
         if OS_TARGET == "macOS":
             if ARCH_TARGET == "unified":
-                CMAKE_cmd = ["cmake", "-DCMAKE_OSX_ARCHITECTURE=x86_64;arm64"]
+                CMAKE_cmd = ["cmake", "-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64"]
             elif ARCH_TARGET == "x86_64":
-                CMAKE_cmd = ["cmake", "-DCMAKE_OSX_ARCHITECTURE=x86_64"]
+                CMAKE_cmd = ["cmake", "-DCMAKE_OSX_ARCHITECTURES=x86_64"]
             elif ARCH_TARGET == "arm64":
-                CMAKE_cmd = ["cmake", "-DCMAKE_OSX_ARCHITECTURE=arm64"]
+                CMAKE_cmd = ["cmake", "-DCMAKE_OSX_ARCHITECTURES=arm64"]
         if OS_TARGET == "iOS":
             CMAKE_gen = "Xcode"
-            #IOS_DEPLOYMENT_TARGET="16.0"
             build_shared = "OFF"
             build_static = "ON"
-            if ARCH_TARGET == "unified":
-                CMAKE_cmd = ["cmake", "-DCMAKE_TOOLCHAIN_FILE=" + contribs_dir + "/tools/ios.toolchain.cmake", "-DPLATFORM=OS64COMBINED"]
-            elif ARCH_TARGET == "simulator":
-                CMAKE_cmd = ["cmake", "-DCMAKE_TOOLCHAIN_FILE=" + contribs_dir + "/tools/ios.toolchain.cmake", "-DPLATFORM=SIMULATOR64"]
-            elif ARCH_TARGET == "armv7":
-                CMAKE_cmd = ["cmake", "-DCMAKE_TOOLCHAIN_FILE=" + contribs_dir + "/tools/ios.toolchain.cmake", "-DPLATFORM=OS"]
-            elif ARCH_TARGET == "armv8":
-                CMAKE_cmd = ["cmake", "-DCMAKE_TOOLCHAIN_FILE=" + contribs_dir + "/tools/ios.toolchain.cmake", "-DPLATFORM=OS64"]
-            else:
-                # Without custom toolchain?
-                CMAKE_cmd = ["cmake", "-DCMAKE_SYSTEM_NAME=iOS", "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"]
+            CMAKE_cmd = ["cmake", "-DCMAKE_SYSTEM_NAME=iOS", "-DCMAKE_OSX_DEPLOYMENT_TARGET=" + IOS_DEPLOYMENT_TARGET]
+            if ARCH_TARGET == "simulator":
+                CMAKE_cmd += ["-DCMAKE_OSX_SYSROOT=iphonesimulator", "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"]
+            else: # ARCH_TARGET == "arm64":
+                CMAKE_cmd += ["-DCMAKE_OSX_SYSROOT=iphoneos", "-DCMAKE_OSX_ARCHITECTURES=arm64"]
 
     if OS_HOST == "Windows":
         CMAKE_gen = MSVC_GEN_VER
@@ -446,13 +414,13 @@ for TARGET in TARGETS:
 
     if OS_TARGET == "android":
         if ARCH_TARGET == "x86":
-            CMAKE_cmd = ["cmake", "-DCMAKE_TOOLCHAIN_FILE=" + ANDROID_NDK_ROOT + "/build/cmake/android.toolchain.cmake", "-DANDROID_ABI=x86", "-DANDROID_PLATFORM=android-23"]
+            CMAKE_cmd = ["cmake", "-DCMAKE_TOOLCHAIN_FILE=" + ANDROID_NDK_ROOT + "/build/cmake/android.toolchain.cmake", "-DANDROID_ABI=x86", "-DANDROID_PLATFORM=android-" + ANDROID_API_LEVEL, "-DANDROID_STL=c++_shared"]
         elif ARCH_TARGET == "x86_64":
-            CMAKE_cmd = ["cmake", "-DCMAKE_TOOLCHAIN_FILE=" + ANDROID_NDK_ROOT + "/build/cmake/android.toolchain.cmake", "-DANDROID_ABI=x86_64", "-DANDROID_PLATFORM=android-23"]
+            CMAKE_cmd = ["cmake", "-DCMAKE_TOOLCHAIN_FILE=" + ANDROID_NDK_ROOT + "/build/cmake/android.toolchain.cmake", "-DANDROID_ABI=x86_64", "-DANDROID_PLATFORM=android-" + ANDROID_API_LEVEL, "-DANDROID_STL=c++_shared"]
         elif ARCH_TARGET == "armv7":
-            CMAKE_cmd = ["cmake", "-DCMAKE_TOOLCHAIN_FILE=" + ANDROID_NDK_ROOT + "/build/cmake/android.toolchain.cmake", "-DANDROID_ABI=armeabi-v7a", "-DANDROID_PLATFORM=android-23"]
+            CMAKE_cmd = ["cmake", "-DCMAKE_TOOLCHAIN_FILE=" + ANDROID_NDK_ROOT + "/build/cmake/android.toolchain.cmake", "-DANDROID_ABI=armeabi-v7a", "-DANDROID_PLATFORM=android-" + ANDROID_API_LEVEL, "-DANDROID_STL=c++_shared"]
         else: # ARCH_TARGET == "armv8":
-            CMAKE_cmd = ["cmake", "-DCMAKE_TOOLCHAIN_FILE=" + ANDROID_NDK_ROOT + "/build/cmake/android.toolchain.cmake", "-DANDROID_ABI=arm64-v8a", "-DANDROID_PLATFORM=android-23"]
+            CMAKE_cmd = ["cmake", "-DCMAKE_TOOLCHAIN_FILE=" + ANDROID_NDK_ROOT + "/build/cmake/android.toolchain.cmake", "-DANDROID_ABI=arm64-v8a", "-DANDROID_PLATFORM=android-" + ANDROID_API_LEVEL, "-DANDROID_STL=c++_shared"]
 
     print("- CMAKE_cmd : " + str(CMAKE_cmd))
     #print("- CMAKE_qt_cmd : " + str(CMAKE_qt_cmd))
@@ -466,8 +434,7 @@ for TARGET in TARGETS:
             zipMBTLS = tarfile.open(src_dir + FILE_mbedtls)
             zipMBTLS.extractall(build_dir)
 
-        try: os.makedirs(build_dir + DIR_mbedtls + "/build")
-        except: print() # who cares
+        os.makedirs(build_dir + DIR_mbedtls + "/build", exist_ok=True)
 
         print("> Building mbedTLS")
         subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=Release", "-DUSE_SHARED_MBEDTLS_LIBRARY=On", "-DMBEDTLS_FATAL_WARNINGS=Off", "-DUNSAFE_BUILD=Off", "-DENABLE_TESTING=Off", "-DCMAKE_INSTALL_PREFIX=" + env_dir + "/usr", ".."], cwd=build_dir + DIR_mbedtls + "/build")
@@ -509,6 +476,8 @@ for TARGET in TARGETS:
         if not os.path.isdir(build_dir + DIR_libexif):
             zipEX = zipfile.ZipFile(src_dir + FILE_libexif)
             zipEX.extractall(build_dir)
+
+        os.makedirs(build_dir + DIR_libexif + "/build", exist_ok=True)
 
         print("> Building libexif")
         subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE", "-DCMAKE_INSTALL_PREFIX=" + env_dir + "/usr", ".."], cwd=build_dir + DIR_libexif + "/build")
