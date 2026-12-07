@@ -1,0 +1,8 @@
+# contribs builders working directories
+src/
+build/
+env/
+deploy/
+
+# python
+__pycache__/
