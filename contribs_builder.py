@@ -364,9 +364,9 @@ print("SOFTWARES selected:\n" + str(softwares_selected) + "\n")
 
 ## DOWNLOAD SOFTWARES ##########################################################
 
-## mbedTLS (version: 3.6.5)
+## mbedTLS (version: 3.6.8)
 NAME_mbedtls = "mbedTLS"
-VERSION_mbedtls = "3.6.5"
+VERSION_mbedtls = "3.6.8"
 FILE_mbedtls = "mbedtls-" + VERSION_mbedtls + ".tar.bz2"
 DIR_mbedtls = "mbedtls-" + VERSION_mbedtls
 
@@ -518,14 +518,13 @@ for TARGET in TARGETS:
 
         os.makedirs(build_dir + DIR_mbedtls + "/build", exist_ok=True)
 
+        # mbedTLS has no DLL exports: static library only on Windows
+        mbedtls_shared = "Off" if OS_TARGET == "windows" else "On"
+
         print("> Building mbedTLS")
-        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=Release", "-DUSE_SHARED_MBEDTLS_LIBRARY=On", "-DMBEDTLS_FATAL_WARNINGS=Off", "-DUNSAFE_BUILD=Off", "-DENABLE_TESTING=Off", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_mbedtls + "/build")
-        if OS_TARGET == "iOS":
-            subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_mbedtls + "/build")
-            subprocess.check_call(["cmake", "--install", "."], cwd=build_dir + DIR_mbedtls + "/build")
-        else:
-            subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "all"], cwd=build_dir + DIR_mbedtls + "/build")
-            subprocess.check_call(["ninja", "-j" + str(JOBS), "install"], cwd=build_dir + DIR_mbedtls + "/build") # Qt BUG 91647
+        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=Release", "-DUSE_SHARED_MBEDTLS_LIBRARY=" + mbedtls_shared, "-DMBEDTLS_FATAL_WARNINGS=Off", "-DUNSAFE_BUILD=Off", "-DENABLE_TESTING=Off", "-DENABLE_PROGRAMS=Off", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_mbedtls + "/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_mbedtls + "/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_mbedtls + "/build")
 
     ## libusb & libmtp
     if {"libusb", "libmtp"} & set(softwares_selected):
