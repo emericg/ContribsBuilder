@@ -169,22 +169,25 @@ def autotools_env(os_target, arch_target, android_ndk, android_api):
 
     return None, None
 
-def deploy_archive(env_prefix_dir, archive_path):
+def deploy_archive(root_dir, prefix_subdir, archive_path):
     """
     @brief Archive a target install prefix into a compressed tarball, ready to be distributed.
-    @param env_prefix_dir: path of the install prefix to archive.
+    @param root_dir: path of the directory the archive is meant to be extracted into (ex: env/).
+    @param prefix_subdir: path of the install prefix to archive, relative to root_dir (ex: linux_x86_64/usr).
     @param archive_path: path of the archive to create, without its extension.
     @return the path of the created archive, or None if the install prefix is empty (nothing was built for that target).
-    @note The archive holds a single top-level directory, named after the archive, with the install prefix content.
+    @note Archived paths start with prefix_subdir, so extracting the archive into another root_dir
+          puts the install prefix where it belongs, and archives of other targets or bundles merge into the same tree.
     @note Symbolic links are stored as links, not followed.
     """
+    env_prefix_dir = os.path.join(root_dir, prefix_subdir)
     if not os.path.isdir(env_prefix_dir) or not os.listdir(env_prefix_dir):
         print("> Nothing to deploy from " + env_prefix_dir)
         return None
     archive_file = archive_path + ".tar.xz"
     print("> Deploying " + env_prefix_dir + " > to archive > " + archive_file)
     with tarfile.open(archive_file, "w:xz") as tar:
-        tar.add(env_prefix_dir, arcname=os.path.basename(archive_path))
+        tar.add(env_prefix_dir, arcname=prefix_subdir)
     return archive_file
 
 ## SETTINGS ####################################################################
@@ -469,8 +472,8 @@ for TARGET in TARGETS:
     QT_TARGET = TARGET[2]
 
     build_dir = contribs_dir + "/build/" + OS_TARGET + "_" + ARCH_TARGET + "/"
-    env_dir = contribs_dir + "/env/" + OS_TARGET + "_" + ARCH_TARGET + "_qt" + QT_VERSION + "/"
-    env_prefix_dir = env_dir
+    env_dir = contribs_dir + "/env/qt/"
+    env_prefix_dir = env_dir + QT_VERSION + "/" + QT_TARGET + "/"
     qt6_dir = QT_DIRECTORY + "/" + QT_VERSION + "/" + QT_TARGET + "/"
     qt6_bin_dir = QT_DIRECTORY + "/" + QT_VERSION + "/" + QT_TARGET + "/bin/"
 
@@ -494,6 +497,15 @@ for TARGET in TARGETS:
     else:
         QT_CONF_MODULE_cmd = qt6_bin_dir + "qt-configure-module"
         CMAKE_qt_cmd = [qt6_bin_dir + "qt-cmake"]
+        # Qt kits built on a Windows host (ex: android_armv7) ship their shell scripts without exec bits
+        for kit_file in glob.glob(qt6_dir + "bin/*") + glob.glob(qt6_dir + "libexec/*"):
+            if not os.path.isfile(kit_file) or os.path.islink(kit_file): continue
+            kit_file_mode = os.stat(kit_file).st_mode
+            if kit_file_mode & 0o111: continue
+            with open(kit_file, "rb") as f:
+                if f.read(2) != b"#!": continue
+            print("> Fixing exec permission of " + kit_file)
+            os.chmod(kit_file, kit_file_mode | 0o111)
         if OS_TARGET == "android" or OS_TARGET == "iOS":
             # HACK # GitHub CI + aqt + Qt cross compilation
             if (OS_HOST == "Linux"): os.environ["QT_HOST_PATH"] = str(QT_DIRECTORY + "/" + QT_VERSION + "/gcc_64/")
@@ -649,4 +661,4 @@ for TARGET in TARGETS:
         shutil.copytree(env_prefix_dir, qt6_dir, symlinks=True, dirs_exist_ok=True)
 
     if deploy:
-        deploy_archive(env_prefix_dir, deploy_dir + "-".join(softwares_selected) + "_" + OS_TARGET + "_" + ARCH_TARGET + "_qt" + QT_VERSION)
+        deploy_archive(env_dir, QT_VERSION + "/" + QT_TARGET, deploy_dir + "-".join(softwares_selected) + "_" + OS_TARGET + "_" + ARCH_TARGET + "_qt" + QT_VERSION)

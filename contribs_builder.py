@@ -169,22 +169,25 @@ def autotools_env(os_target, arch_target, android_ndk, android_api):
 
     return None, None
 
-def deploy_archive(env_prefix_dir, archive_path):
+def deploy_archive(root_dir, prefix_subdir, archive_path):
     """
     @brief Archive a target install prefix into a compressed tarball, ready to be distributed.
-    @param env_prefix_dir: path of the install prefix to archive.
+    @param root_dir: path of the directory the archive is meant to be extracted into (ex: env/).
+    @param prefix_subdir: path of the install prefix to archive, relative to root_dir (ex: linux_x86_64/usr).
     @param archive_path: path of the archive to create, without its extension.
     @return the path of the created archive, or None if the install prefix is empty (nothing was built for that target).
-    @note The archive holds a single top-level directory, named after the archive, with the install prefix content.
+    @note Archived paths start with prefix_subdir, so extracting the archive into another root_dir
+          puts the install prefix where it belongs, and archives of other targets or bundles merge into the same tree.
     @note Symbolic links are stored as links, not followed.
     """
+    env_prefix_dir = os.path.join(root_dir, prefix_subdir)
     if not os.path.isdir(env_prefix_dir) or not os.listdir(env_prefix_dir):
         print("> Nothing to deploy from " + env_prefix_dir)
         return None
     archive_file = archive_path + ".tar.xz"
     print("> Deploying " + env_prefix_dir + " > to archive > " + archive_file)
     with tarfile.open(archive_file, "w:xz") as tar:
-        tar.add(env_prefix_dir, arcname=os.path.basename(archive_path))
+        tar.add(env_prefix_dir, arcname=prefix_subdir)
     return archive_file
 
 ## SETTINGS ####################################################################
@@ -622,4 +625,4 @@ for TARGET in TARGETS:
     #### DEPLOY ####
 
     if deploy:
-        deploy_archive(env_prefix_dir, deploy_dir + "-".join(softwares_selected) + "_" + OS_TARGET + "_" + ARCH_TARGET)
+        deploy_archive(contribs_dir + "/env/", OS_TARGET + "_" + ARCH_TARGET + "/usr", deploy_dir + "-".join(softwares_selected) + "_" + OS_TARGET + "_" + ARCH_TARGET)

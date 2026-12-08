@@ -4,7 +4,12 @@
 
 # Reusable workflow, called by the 'contribs_builder.yml' manual workflow.
 # Builds a software bundle for every target (one job per OS family, one matrix entry per target),
-# then merges the target archives into a single bundle archive.
+# uploads one archive per target, then merges the target archives into a single bundle archive.
+# A failed target doesn't block the others: the bundle archive holds every target that built.
+#
+# Archive paths are relative to the directory they're meant to be extracted into:
+# - generic bundles: '<os>_<arch>/usr/...', extracted into an application 'contribs/env/' directory
+# - Qt bundles: '<qt version>/<qt kit>/...', extracted into a Qt installation directory
 #
 # Bundle format:
 # - 'software,software'                 generic builder (contribs_builder.py)
@@ -131,15 +136,15 @@ jobs:
              mkdir -p contribs && cd contribs
              python ../$BUILDER $BUILDER_ARGS --targets "$TARGET" --softwares "$SOFTWARES"
 
-      # Upload target archive (merged into the bundle archive by the 'package' job)
+      # Upload target archive (also merged into the bundle archive by the 'package' job)
       - name: Upload target archive
         uses: actions/upload-artifact@v7
         with:
-          name: target-${{ env.TARGET }}
           path: contribs/deploy/*.tar.xz
+          archive: false
+          overwrite: true
           if-no-files-found: warn
-          compression-level: 0
-          retention-days: 1
+          retention-days: ${{ env.RETENTION_DAYS }}
 
   ## macOS build ###############################################################
   build-macos:
@@ -189,15 +194,15 @@ jobs:
              mkdir -p contribs && cd contribs
              python ../$BUILDER $BUILDER_ARGS --targets "$TARGET" --softwares "$SOFTWARES"
 
-      # Upload target archive (merged into the bundle archive by the 'package' job)
+      # Upload target archive (also merged into the bundle archive by the 'package' job)
       - name: Upload target archive
         uses: actions/upload-artifact@v7
         with:
-          name: target-${{ env.TARGET }}
           path: contribs/deploy/*.tar.xz
+          archive: false
+          overwrite: true
           if-no-files-found: warn
-          compression-level: 0
-          retention-days: 1
+          retention-days: ${{ env.RETENTION_DAYS }}
 
   ## Windows build #############################################################
   build-windows:
@@ -258,15 +263,15 @@ jobs:
              cd contribs
              python ..\%BUILDER% %BUILDER_ARGS% --targets %TARGET% --softwares %SOFTWARES%
 
-      # Upload target archive (merged into the bundle archive by the 'package' job)
+      # Upload target archive (also merged into the bundle archive by the 'package' job)
       - name: Upload target archive
         uses: actions/upload-artifact@v7
         with:
-          name: target-${{ env.TARGET }}
           path: contribs/deploy/*.tar.xz
+          archive: false
+          overwrite: true
           if-no-files-found: warn
-          compression-level: 0
-          retention-days: 1
+          retention-days: ${{ env.RETENTION_DAYS }}
 
   ## iOS build #################################################################
   build-ios:
@@ -324,15 +329,15 @@ jobs:
              mkdir -p contribs && cd contribs
              python ../$BUILDER $BUILDER_ARGS --targets "$TARGET" --softwares "$SOFTWARES"
 
-      # Upload target archive (merged into the bundle archive by the 'package' job)
+      # Upload target archive (also merged into the bundle archive by the 'package' job)
       - name: Upload target archive
         uses: actions/upload-artifact@v7
         with:
-          name: target-${{ env.TARGET }}
           path: contribs/deploy/*.tar.xz
+          archive: false
+          overwrite: true
           if-no-files-found: warn
-          compression-level: 0
-          retention-days: 1
+          retention-days: ${{ env.RETENTION_DAYS }}
 
   ## Android build #############################################################
   build-android:
@@ -417,23 +422,22 @@ jobs:
              mkdir -p contribs && cd contribs
              python ../$BUILDER $BUILDER_ARGS --targets "$TARGET" --softwares "$SOFTWARES"
 
-      # Upload target archive (merged into the bundle archive by the 'package' job)
+      # Upload target archive (also merged into the bundle archive by the 'package' job)
       - name: Upload target archive
         uses: actions/upload-artifact@v7
         with:
-          name: target-${{ env.TARGET }}
           path: contribs/deploy/*.tar.xz
+          archive: false
+          overwrite: true
           if-no-files-found: warn
-          compression-level: 0
-          retention-days: 1
+          retention-days: ${{ env.RETENTION_DAYS }}
 
   ## Bundle archive ############################################################
   package:
     name: "Bundle archive"
     needs: [bundle, build-linux, build-macos, build-windows, build-ios, build-android]
+    if: ${{ !cancelled() && needs.bundle.result == 'success' }}
     runs-on: ubuntu-24.04
-    permissions:
-      actions: write # delete the target archives, once merged
     env:
       BUNDLE_NAME: ${{ needs.bundle.outputs.name }}
     steps:
@@ -441,33 +445,34 @@ jobs:
       - name: Download target archives
         uses: actions/download-artifact@v8
         with:
-          pattern: target-*
+          pattern: "*.tar.xz"
           path: targets/
           merge-multiple: true
 
       # Merge target archives into the bundle archive
       - name: Create bundle archive
+        id: merge
         run: |
-             mkdir -p "bundle/$BUNDLE_NAME"
+             mkdir -p bundle
              for archive in targets/*.tar.xz; do
-               tar -xJf "$archive" -C "bundle/$BUNDLE_NAME"
+               [ -f "$archive" ] || continue
+               [ "$archive" = "targets/$BUNDLE_NAME.tar.xz" ] && continue
+               echo "> merging $archive"
+               tar -xJf "$archive" -C bundle
              done
-             ls -1 "bundle/$BUNDLE_NAME"
-             tar -cJf "$BUNDLE_NAME.tar.xz" -C bundle "$BUNDLE_NAME"
+             if [ -z "$(ls -A bundle)" ]; then
+               echo "::warning::no target archive to merge"
+               exit 0
+             fi
+             tar -cJf "$BUNDLE_NAME.tar.xz" -C bundle $(ls -A bundle)
+             echo "archive=$BUNDLE_NAME.tar.xz" >> $GITHUB_OUTPUT
 
       # Upload bundle archive
       - name: Upload bundle archive
+        if: ${{ steps.merge.outputs.archive != '' }}
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ env.BUNDLE_NAME }}.tar.xz
+          path: ${{ steps.merge.outputs.archive }}
           archive: false
+          overwrite: true
           retention-days: ${{ env.RETENTION_DAYS }}
-
-      # Delete target archives (merged into the bundle archive)
-      - name: Delete target archives
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-             for id in $(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --paginate --jq '.artifacts[] | select(.name | startswith("target-")) | .id'); do
-               gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"
-             done

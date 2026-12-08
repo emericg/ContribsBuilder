@@ -3,7 +3,8 @@
 #-------------------------------------------------------------------------------
 
 # Contribs builder, with workflow_dispatch actions, launched manually from the Actions tab.
-# Builds the selected software bundle for every OS, the result is a single archive, uploaded as an artifact and kept 7 days.
+# Builds the selected software bundle for every OS, the results (one archive per target, plus one archive for the whole bundle)
+# are uploaded as artifacts and kept 7 days.
 
 name: "Contribs Builder"
 run-name: "Contribs: ${{ inputs.bundle }}"
@@ -33,6 +34,5 @@ jobs:
     uses: ./.github/workflows/build.yml
     permissions:
       contents: read
-      actions: write # delete the per-target artifacts, once merged into the bundle archive
     with:
       bundle: ${{ inputs.bundle }}
