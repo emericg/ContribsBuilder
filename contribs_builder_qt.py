@@ -497,15 +497,22 @@ for TARGET in TARGETS:
     else:
         QT_CONF_MODULE_cmd = qt6_bin_dir + "qt-configure-module"
         CMAKE_qt_cmd = [qt6_bin_dir + "qt-cmake"]
-        # Qt kits built on a Windows host (ex: android_armv7) ship their shell scripts without exec bits
+        # Qt kits built on a Windows host (ex: android_armv7) ship their shell scripts without exec bits,
+        # and with Windows separators in their relative paths (ex: "$script_dir_path/..\lib\cmake\Qt6")
         for kit_file in glob.glob(qt6_dir + "bin/*") + glob.glob(qt6_dir + "libexec/*"):
             if not os.path.isfile(kit_file) or os.path.islink(kit_file): continue
-            kit_file_mode = os.stat(kit_file).st_mode
-            if kit_file_mode & 0o111: continue
             with open(kit_file, "rb") as f:
                 if f.read(2) != b"#!": continue
-            print("> Fixing exec permission of " + kit_file)
-            os.chmod(kit_file, kit_file_mode | 0o111)
+                kit_script = b"#!" + f.read()
+            kit_script_fixed = re.sub(rb'\.\.\\[^"\s]*', lambda m: m.group(0).replace(b"\\", b"/"), kit_script)
+            if kit_script_fixed != kit_script:
+                print("> Fixing path separators of " + kit_file)
+                with open(kit_file, "wb") as f:
+                    f.write(kit_script_fixed)
+            kit_file_mode = os.stat(kit_file).st_mode
+            if not kit_file_mode & 0o111:
+                print("> Fixing exec permission of " + kit_file)
+                os.chmod(kit_file, kit_file_mode | 0o111)
         if OS_TARGET == "android" or OS_TARGET == "iOS":
             # HACK # GitHub CI + aqt + Qt cross compilation
             if (OS_HOST == "Linux"): os.environ["QT_HOST_PATH"] = str(QT_DIRECTORY + "/" + QT_VERSION + "/gcc_64/")
