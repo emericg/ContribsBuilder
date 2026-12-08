@@ -399,12 +399,13 @@ DIR_maplibre = "maplibre-native-qt"
 URL_maplibre = "https://github.com/maplibre/maplibre-native-qt.git"
 
 if "maplibre-plugin" in softwares_selected:
+    # core.longpaths: some submodule test files go past the Windows MAX_PATH limit
     if not os.path.exists(src_dir + DIR_maplibre):
         print("> Cloning " + NAME_maplibre + "...")
-        subprocess.check_call(["git", "clone", "--recurse-submodules", URL_maplibre], cwd=src_dir)
+        subprocess.check_call(["git", "-c", "core.longpaths=true", "clone", "--recurse-submodules", URL_maplibre], cwd=src_dir)
     else:
         print("> Updating " + NAME_maplibre + "...")
-        subprocess.check_call(["git", "submodule", "update", "--init", "--recursive"], cwd=src_dir + DIR_maplibre)
+        subprocess.check_call(["git", "-c", "core.longpaths=true", "submodule", "update", "--init", "--recursive"], cwd=src_dir + DIR_maplibre)
 
 ## maplibre-native-qt (version: BINARY)
 DIR_maplibre_bin = ""
