@@ -515,6 +515,10 @@ for TARGET in TARGETS:
             os.environ["ANDROID_SDK_ROOT"] = str(ANDROID_SDK_ROOT)
             os.environ["ANDROID_NDK_ROOT"] = str(ANDROID_NDK_ROOT)
 
+    # Explicit install prefix: without it, Qt modules default to the install prefix of the machine
+    # that built the Qt kit, unusable on another host (ex: android_armv7 kits are built on Windows)
+    QT_CONF_MODULE_args = ["--", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir.replace("\\", "/")]
+
     ## CMAKE command selection
     CMAKE_cmd = ["cmake"]
     CMAKE_gen = "Ninja"
@@ -587,7 +591,7 @@ for TARGET in TARGETS:
         os.makedirs(build_dir + DIR_qtmqtt + "/build", exist_ok=True)
 
         print("> Building QtMqtt")
-        subprocess.check_call([QT_CONF_MODULE_cmd, ".."], cwd=build_dir + DIR_qtmqtt + "/build")
+        subprocess.check_call([QT_CONF_MODULE_cmd, ".."] + QT_CONF_MODULE_args, cwd=build_dir + DIR_qtmqtt + "/build")
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "all"], cwd=build_dir + DIR_qtmqtt + "/build")
         subprocess.check_call(["cmake", "--install", ".", "--prefix", env_prefix_dir], cwd=build_dir + DIR_qtmqtt + "/build")
 
@@ -603,7 +607,7 @@ for TARGET in TARGETS:
             print("> Building QtConnectivity")
             # QT_ALLOW_DOWNLOAD lets Qt's offline Gradle check fetch the pinned Android Gradle Plugin
             # (Qt 6.12 pins AGP 9.2.1, not present in older Gradle caches) and cache it for later builds.
-            subprocess.check_call([QT_CONF_MODULE_cmd, "..", "--", "-DQT_ALLOW_DOWNLOAD=ON"], cwd=build_dir + DIR_qtconnectivity + "/build")
+            subprocess.check_call([QT_CONF_MODULE_cmd, ".."] + QT_CONF_MODULE_args + ["-DQT_ALLOW_DOWNLOAD=ON"], cwd=build_dir + DIR_qtconnectivity + "/build")
             subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "all"], cwd=build_dir + DIR_qtconnectivity + "/build")
             subprocess.check_call(["cmake", "--install", ".", "--prefix", env_prefix_dir], cwd=build_dir + DIR_qtconnectivity + "/build")
 
