@@ -615,8 +615,14 @@ for TARGET in TARGETS:
         pathToQtInstall = qt6_dir
         #pathToQtInstall = build_dir + DIR_maplibre + "/install" # test
 
+        # Graphics backend, matching the Qt Quick default RHI backend (except Windows, where it's Direct3D)
+        if OS_TARGET == "macOS" or OS_TARGET == "iOS":
+            maplibre_backend = "-DMLN_WITH_METAL=ON"
+        else:
+            maplibre_backend = "-DMLN_WITH_OPENGL=ON"
+
         print("> Building maplibre-native-qt")
-        subprocess.check_call(CMAKE_qt_cmd + [src_dir + DIR_maplibre, "-GNinja", "-DCMAKE_BUILD_TYPE=Release", "-DMLN_WITH_OPENGL=ON",  "-DMLN_QT_WITH_INTERNAL_ICU=ON", "-DCMAKE_INSTALL_PREFIX=" + pathToQtInstall], cwd=build_dir + DIR_maplibre + "/build")
+        subprocess.check_call(CMAKE_qt_cmd + [src_dir + DIR_maplibre, "-GNinja", "-DCMAKE_BUILD_TYPE=Release", maplibre_backend, "-DMLN_QT_WITH_WIDGETS=OFF", "-DMLN_QT_WITH_INTERNAL_ICU=ON", "-DCMAKE_INSTALL_PREFIX=" + pathToQtInstall], cwd=build_dir + DIR_maplibre + "/build")
         subprocess.check_call(["ninja", "-j" + str(JOBS)], cwd=build_dir + DIR_maplibre + "/build")
         subprocess.check_call(["cmake", "--install", ".", "--prefix", env_prefix_dir], cwd=build_dir + DIR_maplibre + "/build")
 
