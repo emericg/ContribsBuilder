@@ -40,7 +40,8 @@ targets = ['linux', 'linux_x86_64', 'linux_arm64',
            'android_armv8', 'android_armv7', 'android_x86_64', 'android_x86',
            'ios', 'ios_simulator']
 
-softwares = ['mbedtls', 'libusb', 'libmtp',
+softwares = ['mbedtls',
+             'libusb', 'libmtp', 'librtlsdr',
              'libexif', 'taglib', 'minivideo']
 
 print("> targets available:")
@@ -378,20 +379,35 @@ if "mbedtls" in softwares_selected:
         print("> Downloading " + FILE_mbedtls + "...")
         urllib.request.urlretrieve("https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-" + VERSION_mbedtls + "/" + FILE_mbedtls, src_dir + FILE_mbedtls)
 
-## libUSB (version: git) (1.0.29+)
-FILE_libusb = "libusb-master.tar.gz"
-DIR_libusb = "libusb-master"
-## libMTP (version: git) (1.1.23+)
-FILE_libmtp = "libmtp-master.tar.gz"
-DIR_libmtp = "libmtp-master"
+## libUSB
+VERSION_libusb = "1.0.30"
+FILE_libusb = "libusb-" + VERSION_libusb + ".tar.bz2"
+DIR_libusb = "libusb-" + VERSION_libusb
 
-if {"libusb", "libmtp"} & set(softwares_selected):
+## libMTP
+VERSION_libmtp = "1.1.23"
+FILE_libmtp = "libmtp-" + VERSION_libmtp + ".tar.gz"
+DIR_libmtp = "libmtp-" + VERSION_libmtp
+
+## rtl-sdr
+VERSION_librtlsdr = "2.0.3"
+FILE_librtlsdr = "rtl-sdr-" + VERSION_librtlsdr + ".tar.gz"
+DIR_librtlsdr = "rtl-sdr-" + VERSION_librtlsdr
+
+if {"libusb", "libmtp", "librtlsdr"} & set(softwares_selected):
     if not os.path.exists(src_dir + FILE_libusb):
-        print("> Downloading " + FILE_libusb)
-        urllib.request.urlretrieve("https://github.com/libusb/libusb/archive/master.zip", src_dir + FILE_libusb)
+        print("> Downloading " + FILE_libusb + "...")
+        urllib.request.urlretrieve("https://github.com/libusb/libusb/releases/download/v" + VERSION_libusb + "/" + FILE_libusb, src_dir + FILE_libusb)
+
+if "libmtp" in softwares_selected:
     if not os.path.exists(src_dir + FILE_libmtp):
-        print("> Downloading " + FILE_libmtp)
-        urllib.request.urlretrieve("https://github.com/libmtp/libmtp/archive/master.zip", src_dir + FILE_libmtp)
+        print("> Downloading " + FILE_libmtp + "...")
+        urllib.request.urlretrieve("https://github.com/libmtp/libmtp/releases/download/v" + VERSION_libmtp + "/" + FILE_libmtp, src_dir + FILE_libmtp)
+
+if "librtlsdr" in softwares_selected:
+    if not os.path.exists(src_dir + FILE_librtlsdr):
+        print("> Downloading " + FILE_librtlsdr + "...")
+        urllib.request.urlretrieve("https://github.com/osmocom/rtl-sdr/archive/refs/tags/v" + VERSION_librtlsdr + ".tar.gz", src_dir + FILE_librtlsdr)
 
 ## libexif (custom) (version: git) (0.6.25+)
 FILE_libexif = "libexif-master.zip"
@@ -529,15 +545,15 @@ for TARGET in TARGETS:
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_mbedtls + "/build")
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_mbedtls + "/build")
 
-    ## libusb & libmtp
-    if {"libusb", "libmtp"} & set(softwares_selected):
+    ## libusb & libmtp & librtlsdr
+    if {"libusb", "libmtp", "librtlsdr"} & set(softwares_selected):
         AUTOTOOLS_env, AUTOTOOLS_args = autotools_env(OS_TARGET, ARCH_TARGET, ANDROID_NDK_ROOT, ANDROID_API_LEVEL)
 
         if AUTOTOOLS_env is None:
-            print("> Skipping libUSB & libMTP (no autotools build for target " + OS_TARGET + ")")
+            print("> Skipping libUSB & libMTP & libRtlSdr (no autotools build for target " + OS_TARGET + ")")
         else:
             if not os.path.isdir(build_dir + DIR_libusb):
-                zipUSB = zipfile.ZipFile(src_dir + FILE_libusb)
+                zipUSB = tarfile.open(src_dir + FILE_libusb)
                 zipUSB.extractall(build_dir)
 
             libusb_args = ["--prefix=" + env_prefix_dir] + AUTOTOOLS_args
@@ -545,8 +561,6 @@ for TARGET in TARGETS:
                 libusb_args.append("--disable-udev")
 
             print("> Building libUSB")
-            os.chmod(build_dir + DIR_libusb + "/bootstrap.sh", 0o755)
-            subprocess.check_call(["./bootstrap.sh"], cwd=build_dir + DIR_libusb, env=AUTOTOOLS_env)
             subprocess.check_call(["./configure"] + libusb_args, cwd=build_dir + DIR_libusb, env=AUTOTOOLS_env)
             subprocess.check_call(["make", "-j" + str(JOBS)], cwd=build_dir + DIR_libusb, env=AUTOTOOLS_env)
             subprocess.check_call(["make", "install"], cwd=build_dir + DIR_libusb, env=AUTOTOOLS_env)
@@ -556,24 +570,40 @@ for TARGET in TARGETS:
                 print("> Skipping libMTP (not supported on target " + OS_TARGET + ")")
             else:
                 if not os.path.isdir(build_dir + DIR_libmtp):
-                    zipMTP = zipfile.ZipFile(src_dir + FILE_libmtp)
+                    zipMTP = tarfile.open(src_dir + FILE_libmtp)
                     zipMTP.extractall(build_dir)
 
                 libmtp_env = AUTOTOOLS_env.copy()
                 libmtp_env["PKG_CONFIG_PATH"] = env_prefix_dir + "lib/pkgconfig" + os.pathsep + libmtp_env.get("PKG_CONFIG_PATH", "")
-                libmtp_env["NOCONFIGURE"] = "1"
-                # recent gettext releases install their autoconf macros in <prefix>/share/gettext/m4, outside of aclocal search path
-                gettext_m4_dir = os.path.dirname(os.path.dirname(shutil.which("autopoint") or "")) + "/share/gettext/m4"
-                if os.path.isdir(gettext_m4_dir):
-                    libmtp_env["ACLOCAL_FLAGS"] = "-I " + gettext_m4_dir + " " + libmtp_env.get("ACLOCAL_FLAGS", "")
                 libmtp_args = ["--disable-mtpz", "--prefix=" + env_prefix_dir, "--with-udev=" + env_prefix_dir + "lib/udev"] + AUTOTOOLS_args
 
                 print("> Building libMTP")
-                os.chmod(build_dir + DIR_libmtp + "/autogen.sh", 0o755)
-                subprocess.run(["./autogen.sh"], cwd=build_dir + DIR_libmtp, env=libmtp_env, input="n\n", text=True, check=True)
                 subprocess.check_call(["./configure"] + libmtp_args, cwd=build_dir + DIR_libmtp, env=libmtp_env)
                 subprocess.check_call(["make", "-j" + str(JOBS)], cwd=build_dir + DIR_libmtp, env=libmtp_env)
                 subprocess.check_call(["make", "install"], cwd=build_dir + DIR_libmtp, env=libmtp_env)
+
+        if "librtlsdr" in softwares_selected:
+            if AUTOTOOLS_env is None or OS_TARGET not in ["linux", "macOS"]:
+                print("> Skipping libRtlSdr (not supported on target " + OS_TARGET + ")")
+            else:
+                if not os.path.isdir(build_dir + DIR_librtlsdr):
+                    zipRTL = tarfile.open(src_dir + FILE_librtlsdr)
+                    zipRTL.extractall(build_dir)
+
+                os.makedirs(build_dir + DIR_librtlsdr + "/build", exist_ok=True)
+
+                # pkg-config must only find the libUSB built above, never the host one
+                librtlsdr_env = os.environ.copy()
+                librtlsdr_env["PKG_CONFIG_LIBDIR"] = env_prefix_dir + "lib/pkgconfig"
+                librtlsdr_env["PKG_CONFIG_PATH"] = ""
+                # detach the DVB-T kernel driver when it holds the dongle (Linux kernels only)
+                librtlsdr_detach = "ON" if OS_TARGET in ["linux", "android"] else "OFF"
+                librtlsdr_args = ["-DDETACH_KERNEL_DRIVER=" + librtlsdr_detach, "-DINSTALL_UDEV_RULES=OFF"]
+
+                print("> Building libRtlSdr")
+                subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=Release"] + librtlsdr_args + ["-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_librtlsdr + "/build", env=librtlsdr_env)
+                subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_librtlsdr + "/build", env=librtlsdr_env)
+                subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_librtlsdr + "/build", env=librtlsdr_env)
 
     ## libexif
     if "libexif" in softwares_selected:

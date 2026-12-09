@@ -21,7 +21,7 @@ on:
           - "qtmqtt,qtconnectivity (Qt 6.10.3)"
           - "maplibre-plugin (Qt 6.10.3)"
           - "mbedtls"
-          - "libusb,libmtp"
+          - "libusb,libmtp,librtlsdr"
           - "libexif,taglib,minivideo"
 
 #-------------------------------------------------------------------------------

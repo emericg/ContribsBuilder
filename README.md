@@ -22,13 +22,11 @@
 ### contribs_builder.py
 
 - mbedtls
-- libusb
-- libmtp
+- libusb & libmtp & librtlsdr
 - libexif & taglib & minivideo
 
 #### TODO
 
-- librtlsdr
 - ffmpeg
 - gstreamer
 
