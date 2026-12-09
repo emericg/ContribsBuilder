@@ -372,7 +372,7 @@ print("SOFTWARES selected:\n" + str(softwares_selected) + "\n")
 
 ## DOWNLOAD SOFTWARES ##########################################################
 
-## mbedTLS (version: 3.6.8)
+## mbedTLS
 NAME_mbedtls = "mbedTLS"
 VERSION_mbedtls = "3.6.8"
 FILE_mbedtls = "mbedtls-" + VERSION_mbedtls + ".tar.bz2"
@@ -422,19 +422,16 @@ if "libexif" in softwares_selected:
         print("> Downloading " + FILE_libexif + "...")
         urllib.request.urlretrieve("https://github.com/emericg/libexif/archive/master.zip", src_dir + FILE_libexif)
 
-## taglib (version: git) (2.1+)
-FILE_taglib = "taglib-master.zip"
-FILE_taglib_utfcpp = "utfcpp-v4.0.8.zip"
-DIR_taglib = "taglib-master"
+## taglib (version: 2.3.2)
+VERSION_taglib = "2.3.2"
+FILE_taglib = "taglib-" + VERSION_taglib + ".tar.gz"
+DIR_taglib = "taglib-" + VERSION_taglib
 DIR_taglib_utfcpp = DIR_taglib + "/3rdparty/utfcpp"
 
 if "taglib" in softwares_selected:
     if not os.path.exists(src_dir + FILE_taglib):
         print("> Downloading " + FILE_taglib + "...")
-        urllib.request.urlretrieve("https://github.com/taglib/taglib/archive/master.zip", src_dir + FILE_taglib)
-    if not os.path.exists(src_dir + FILE_taglib_utfcpp):
-        print("> Downloading " + FILE_taglib_utfcpp + "...")
-        urllib.request.urlretrieve("https://github.com/nemtrif/utfcpp/archive/refs/tags/v4.0.8.zip", src_dir + FILE_taglib_utfcpp)
+        urllib.request.urlretrieve("https://github.com/taglib/taglib/releases/download/v" + VERSION_taglib + "/" + FILE_taglib, src_dir + FILE_taglib)
 
 ## minivideo (version: git) (0.15+)
 FILE_minivideo = "minivideo-master.zip"
@@ -664,23 +661,18 @@ for TARGET in TARGETS:
     ## taglib
     if "taglib" in softwares_selected:
         if not os.path.isdir(build_dir + DIR_taglib):
-            zipTL = zipfile.ZipFile(src_dir + FILE_taglib)
-            zipTL.extractall(build_dir)
-            os.rmdir(build_dir + DIR_taglib + "/3rdparty/utfcpp/")
-            os.makedirs(build_dir + DIR_taglib + "/build")
-        if not os.path.isdir(build_dir + DIR_taglib_utfcpp):
-            zipUTFCPP = zipfile.ZipFile(src_dir + FILE_taglib_utfcpp)
-            zipUTFCPP.extractall(build_dir+ DIR_taglib + "/3rdparty/")
-            os.rename(build_dir + DIR_taglib + "/3rdparty/utfcpp-4.0.8/", build_dir + DIR_taglib_utfcpp)
-            os.makedirs(build_dir + DIR_taglib_utfcpp + "/build")
+            tarfile.open(src_dir + FILE_taglib).extractall(build_dir)
+        os.makedirs(build_dir + DIR_taglib + "/build", exist_ok=True)
+        os.makedirs(build_dir + DIR_taglib_utfcpp + "/build", exist_ok=True)
 
+        # utfcpp comes bundled with the taglib release archive
         print("> Building utfcpp")
         subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_taglib_utfcpp + "/build")
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_taglib_utfcpp + "/build")
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_taglib_utfcpp + "/build")
 
         print("> Building taglib")
-        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE", "-Dutf8cpp_INCLUDE_DIR=" + env_prefix_dir + "include/utf8cpp", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_taglib + "/build")
+        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE", "-Dutf8cpp_DIR=" + env_prefix_dir + "share/utf8cpp/cmake", "-Dutf8cpp_INCLUDE_DIR=" + env_prefix_dir + "include/utf8cpp", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_taglib + "/build")
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_taglib + "/build")
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_taglib + "/build")
 

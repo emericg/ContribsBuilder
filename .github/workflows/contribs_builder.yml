@@ -3,8 +3,8 @@
 #-------------------------------------------------------------------------------
 
 # Contribs builder, with workflow_dispatch actions, launched manually from the Actions tab.
-# Builds the selected software bundle for every OS, the results (one archive per target, plus one archive for the whole bundle)
-# are uploaded as artifacts and kept 7 days.
+# Builds the selected software bundle for every OS, the results (one archive per target,
+# plus one archive for the whole bundle) are uploaded as artifacts and kept 7 days.
 
 name: "Contribs Builder"
 run-name: "Contribs: ${{ inputs.bundle }}"
@@ -13,13 +13,17 @@ on:
     inputs:
       # Bundle format:
       # - 'software,software'               generic builder (contribs_builder.py)
-      # - 'software,software (Qt x.y.z)'    Qt builder (contribs_builder_qt.py), against that Qt version
+      # - 'software,software (Qt x.y.z)'    Qt builder (contribs_builder_qt.py)
       bundle:
         description: "Software bundle"
         type: choice
         options:
           - "qtmqtt,qtconnectivity (Qt 6.10.3)"
+          - "qtmqtt,qtconnectivity (Qt 6.11.3)"
+          - "qtmqtt,qtconnectivity (Qt 6.12.1)"
           - "maplibre-plugin (Qt 6.10.3)"
+          - "maplibre-plugin (Qt 6.11.3)"
+          - "maplibre-plugin (Qt 6.12.1)"
           - "mbedtls"
           - "libusb,libmtp,librtlsdr"
           - "libexif,taglib,minivideo"
