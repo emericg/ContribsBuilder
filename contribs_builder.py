@@ -42,7 +42,8 @@ targets = ['linux', 'linux_x86_64', 'linux_arm64',
 
 softwares = ['mbedtls',
              'libusb', 'libmtp', 'librtlsdr',
-             'libexif', 'taglib', 'minivideo']
+             'libexif', 'taglib', 'minivideo',
+             'libavif', 'libheif', 'libjxl']
 
 print("> targets available:")
 print(str(targets))
@@ -57,6 +58,7 @@ print(str(softwares))
 # python3 cmake ninja libtool automake m4
 # sudo apt-get install gcc g++ libxcb-cursor0 libxcb-cursor-dev libgl1-mesa-dev
 # libudev-dev (for ?)
+# nasm (for libavif, libaom x86 assembly)
 
 ## macOS:
 # brew install python cmake automake ninja
@@ -64,12 +66,14 @@ print(str(softwares))
 # brew install libudev utf8cpp (for libusb)
 # brew install iconv gettext (for libexif)
 # brew link --force gettext (for libexif)
+# brew install nasm (for libavif, libaom x86 assembly)
 # xcode (15+)
 
 ## Windows:
 # python3 (https://www.python.org/downloads/)
 # cmake (https://cmake.org/download/)
 # MSVC (2022+)
+# nasm (https://www.nasm.us/, for libavif, libaom x86 assembly)
 
 ## HOST ########################################################################
 
@@ -441,6 +445,45 @@ if "minivideo" in softwares_selected:
         print("> Downloading " + FILE_minivideo + "...")
         urllib.request.urlretrieve("https://github.com/emericg/MiniVideo/archive/master.zip", src_dir + FILE_minivideo)
 
+## libavif
+VERSION_libavif = "1.4.2"
+FILE_libavif = "libavif-" + VERSION_libavif + ".tar.gz"
+DIR_libavif = "libavif-" + VERSION_libavif
+
+if "libavif" in softwares_selected:
+    if not os.path.exists(src_dir + FILE_libavif):
+        print("> Downloading " + FILE_libavif + "...")
+        urllib.request.urlretrieve("https://github.com/AOMediaCodec/libavif/archive/refs/tags/v" + VERSION_libavif + ".tar.gz", src_dir + FILE_libavif)
+
+## libheif
+VERSION_libheif = "1.23.7"
+FILE_libheif = "libheif-" + VERSION_libheif + ".tar.gz"
+DIR_libheif = "libheif-" + VERSION_libheif
+## libde265
+VERSION_libde265 = "1.1.3"
+FILE_libde265 = "libde265-" + VERSION_libde265 + ".tar.gz"
+DIR_libde265 = "libde265-" + VERSION_libde265
+
+if "libheif" in softwares_selected:
+    if not os.path.exists(src_dir + FILE_libde265):
+        print("> Downloading " + FILE_libde265 + "...")
+        urllib.request.urlretrieve("https://github.com/strukturag/libde265/releases/download/v" + VERSION_libde265 + "/" + FILE_libde265, src_dir + FILE_libde265)
+    if not os.path.exists(src_dir + FILE_libheif):
+        print("> Downloading " + FILE_libheif + "...")
+        urllib.request.urlretrieve("https://github.com/strukturag/libheif/releases/download/v" + VERSION_libheif + "/" + FILE_libheif, src_dir + FILE_libheif)
+
+## libjxl
+VERSION_libjxl = "0.13.0"
+DIR_libjxl = "libjxl-" + VERSION_libjxl
+URL_libjxl = "https://github.com/libjxl/libjxl.git"
+
+if "libjxl" in softwares_selected:
+    # release archives don't include the git submodules: only fetch the ones the library needs
+    if not os.path.exists(src_dir + DIR_libjxl):
+        print("> Cloning " + DIR_libjxl + "...")
+        subprocess.check_call(["git", "clone", "--depth", "1", "--branch", "v" + VERSION_libjxl, URL_libjxl, DIR_libjxl], cwd=src_dir)
+        subprocess.check_call(["git", "submodule", "update", "--init", "--depth", "1", "third_party/highway", "third_party/brotli", "third_party/skcms"], cwd=src_dir + DIR_libjxl)
+
 ## BUILD SOFTWARES #############################################################
 
 for TARGET in TARGETS:
@@ -651,6 +694,81 @@ for TARGET in TARGETS:
         subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_minivideo + "/minivideo/build")
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_minivideo + "/minivideo/build")
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_minivideo + "/minivideo/build")
+
+    ## image codecs (libavif, libheif, libjxl)
+    if {"libavif", "libheif", "libjxl"} & set(softwares_selected):
+        # Static libraries, so they can be linked into static image format plugins (ex: in an application)
+        codecs_args = ["-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+                       "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, "-DCMAKE_INSTALL_LIBDIR=lib", "-DCMAKE_PREFIX_PATH=" + env_prefix_dir]
+        if OS_TARGET == "android":
+            # the NDK toolchain only searches its sysroot: add the install prefix
+            codecs_args.append("-DCMAKE_FIND_ROOT_PATH=" + env_prefix_dir)
+
+        # pkg-config must only find the libraries built here, never the host ones
+        codecs_env = os.environ.copy()
+        codecs_env["PKG_CONFIG_LIBDIR"] = env_prefix_dir + "lib/pkgconfig"
+        codecs_env["PKG_CONFIG_PATH"] = ""
+
+    ## libavif
+    if "libavif" in softwares_selected:
+        if not os.path.isdir(build_dir + DIR_libavif):
+            tarfile.open(src_dir + FILE_libavif).extractall(build_dir)
+        os.makedirs(build_dir + DIR_libavif + "/build", exist_ok=True)
+
+        # libaom (AV1 decoder and encoder) is fetched by libavif (at the version it pins), and merged into libavif.a.
+        # libavif only installs its CMake package for static builds in vcpkg mode (VCPKG_TARGET_TRIPLET set)
+        print("> Building libavif")
+        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + ["-DAVIF_CODEC_AOM=LOCAL", "-DAVIF_LIBYUV=OFF", "-DAVIF_LIBSHARPYUV=OFF",
+                              "-DAVIF_ZLIBPNG=OFF", "-DAVIF_JPEG=OFF", "-DAVIF_BUILD_APPS=OFF", "-DAVIF_BUILD_TESTS=OFF", "-DVCPKG_TARGET_TRIPLET=static", ".."], cwd=build_dir + DIR_libavif + "/build", env=codecs_env)
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_libavif + "/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_libavif + "/build")
+
+    ## libheif
+    if "libheif" in softwares_selected:
+        if not os.path.isdir(build_dir + DIR_libde265):
+            tarfile.open(src_dir + FILE_libde265).extractall(build_dir)
+        if not os.path.isdir(build_dir + DIR_libheif):
+            tarfile.open(src_dir + FILE_libheif).extractall(build_dir)
+        os.makedirs(build_dir + DIR_libde265 + "/build", exist_ok=True)
+        os.makedirs(build_dir + DIR_libheif + "/build", exist_ok=True)
+
+        print("> Building libde265")
+        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + ["-DENABLE_DECODER=OFF", "-DENABLE_ENCODER=OFF", "-DENABLE_SDL=OFF", ".."], cwd=build_dir + DIR_libde265 + "/build", env=codecs_env)
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_libde265 + "/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_libde265 + "/build")
+
+        # HEVC decoding only (libde265): every other codec is explicitly disabled, so none gets picked from the host
+        print("> Building libheif")
+        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + ["-DENABLE_PLUGIN_LOADING=OFF", "-DWITH_LIBDE265=ON",
+                              "-DWITH_X265=OFF", "-DWITH_X264=OFF", "-DWITH_OpenH264_DECODER=OFF", "-DWITH_AOM_DECODER=OFF", "-DWITH_AOM_ENCODER=OFF",
+                              "-DWITH_DAV1D=OFF", "-DWITH_RAV1E=OFF", "-DWITH_SvtEnc=OFF", "-DWITH_JPEG_DECODER=OFF", "-DWITH_JPEG_ENCODER=OFF",
+                              "-DWITH_OpenJPEG_DECODER=OFF", "-DWITH_OpenJPEG_ENCODER=OFF", "-DWITH_FFMPEG_DECODER=OFF", "-DWITH_LIBSHARPYUV=OFF",
+                              "-DWITH_EXAMPLES=OFF", "-DWITH_GDK_PIXBUF=OFF", "-DBUILD_TESTING=OFF", "-DBUILD_DOCUMENTATION=OFF", ".."], cwd=build_dir + DIR_libheif + "/build", env=codecs_env)
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_libheif + "/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_libheif + "/build")
+
+        # the libheif CMake package links libde265 by absolute path: make it relative to the package, so it can be moved
+        for heif_cmake in glob.glob(env_prefix_dir + "lib/cmake/libheif/*.cmake"):
+            with open(heif_cmake, encoding="utf-8") as f:
+                heif_cmake_content = f.read()
+            heif_cmake_fixed = heif_cmake_content.replace(os.path.normpath(env_prefix_dir).replace("\\", "/") + "/", "${_IMPORT_PREFIX}/")
+            if heif_cmake_fixed != heif_cmake_content:
+                print("> Fixing absolute paths of " + heif_cmake)
+                with open(heif_cmake, "w", encoding="utf-8") as f:
+                    f.write(heif_cmake_fixed)
+
+    ## libjxl
+    if "libjxl" in softwares_selected:
+        os.makedirs(build_dir + DIR_libjxl + "/build", exist_ok=True)
+
+        # highway, brotli and skcms come from the libjxl submodules
+        print("> Building libjxl")
+        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + ["-DBUILD_TESTING=OFF", "-DJPEGXL_ENABLE_TOOLS=OFF",
+                              "-DJPEGXL_ENABLE_DOXYGEN=OFF", "-DJPEGXL_ENABLE_MANPAGES=OFF", "-DJPEGXL_ENABLE_BENCHMARK=OFF",
+                              "-DJPEGXL_ENABLE_EXAMPLES=OFF", "-DJPEGXL_ENABLE_JNI=OFF", "-DJPEGXL_ENABLE_SJPEG=OFF", "-DJPEGXL_ENABLE_OPENEXR=OFF",
+                              "-DJPEGXL_ENABLE_SKCMS=ON", "-DJPEGXL_BUNDLE_LIBPNG=OFF", "-DJPEGXL_ENABLE_TCMALLOC=OFF", src_dir + DIR_libjxl], cwd=build_dir + DIR_libjxl + "/build", env=codecs_env)
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_libjxl + "/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_libjxl + "/build")
 
     #### DEPLOY ####
 

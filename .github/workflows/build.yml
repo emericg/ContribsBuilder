@@ -110,7 +110,7 @@ jobs:
       - name: Install dependencies (from package manager)
         run: |
              sudo apt-get update;
-             sudo apt-get install cmake ninja-build pkgconf libtool automake autoconf autopoint gettext -y;
+             sudo apt-get install cmake ninja-build pkgconf libtool automake autoconf autopoint gettext nasm -y;
              sudo apt-get install libgl1-mesa-dev libxkbcommon-x11-dev libx11-xcb-dev libzstd-dev libudev-dev -y;
 
       # Install Qt
@@ -171,7 +171,7 @@ jobs:
       # Install dependencies (from package manager)
       - name: Install dependencies (from package manager)
         run: |
-             brew install ninja automake autoconf libtool pkg-config gettext
+             brew install ninja automake autoconf libtool pkg-config gettext nasm
 
       # Install Qt
       - name: Install Qt
@@ -238,6 +238,11 @@ jobs:
         with:
           arch: ${{ matrix.msvc_arch }}
 
+      # Install NASM (libaom x86 assembly)
+      - name: Install NASM
+        if: ${{ matrix.msvc_arch == 'x86_64' }}
+        uses: ilammy/setup-nasm@v1
+
       # Install Qt
       - name: Install Qt
         if: ${{ env.QT_VERSION != '' }}
@@ -303,7 +308,7 @@ jobs:
       # Install dependencies (from package manager)
       - name: Install dependencies (from package manager)
         run: |
-             brew install ninja automake autoconf libtool pkg-config gettext
+             brew install ninja automake autoconf libtool pkg-config gettext nasm
 
       # Install Qt (desktop & iOS)
       - name: Install Qt (desktop & iOS)
@@ -373,7 +378,7 @@ jobs:
       - name: Install dependencies (from package manager)
         run: |
              sudo apt-get update;
-             sudo apt-get install cmake ninja-build pkgconf libtool automake autoconf autopoint gettext -y;
+             sudo apt-get install cmake ninja-build pkgconf libtool automake autoconf autopoint gettext nasm -y;
 
       # Java environment (already installed in 'ubuntu-24.04')
       #- name: Setup Java environment

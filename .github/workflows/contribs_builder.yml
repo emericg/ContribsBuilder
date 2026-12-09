@@ -23,6 +23,7 @@ on:
           - "mbedtls"
           - "libusb,libmtp,librtlsdr"
           - "libexif,taglib,minivideo"
+          - "libavif,libheif,libjxl"
 
 #-------------------------------------------------------------------------------
 # Workflow jobs
