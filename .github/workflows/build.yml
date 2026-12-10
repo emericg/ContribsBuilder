@@ -20,7 +20,7 @@ on:
   workflow_call:
     inputs:
       bundle:
-        description: "Software bundle to build ('software,software' or 'software,software (Qt x.y.z)')"
+        description: "Software bundle to build"
         type: string
         required: true
 

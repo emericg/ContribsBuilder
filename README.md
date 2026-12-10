@@ -1,9 +1,10 @@
 # Contribs script
 
-Two standalone build scripts for third party "contribs", usable alone or together:
+Standalone build scripts for third party "contribs", usable alone or together:
 
-- contribs_builder.py      (generic libraries)
-- contribs_builder_qt.py   (Qt modules & plugins)
+> contribs_builder.py          (generic libraries)
+
+> contribs_builder_qt.py       (Qt modules & plugins)
 
 > [!NOTE]
 > Run them from the directory that will hold the contribs (ex: an application 'contribs/' folder).
@@ -44,12 +45,6 @@ Two standalone build scripts for third party "contribs", usable alone or togethe
 - libusb & libmtp & librtlsdr
 - libexif, taglib, minivideo
 - libavif, libheif, libjxl
-
-
-## TODO
-
-- ffmpeg
-- gstreamer
 
 
 ## License

@@ -218,8 +218,10 @@ ANDROID_SDK_ROOT = os.getenv('ANDROID_SDK_ROOT', '')
 ANDROID_NDK_ROOT = os.getenv('ANDROID_NDK_ROOT', '')
 ANDROID_API_LEVEL = "28"
 
+MACOS_DEPLOYMENT_TARGET = "12.0"
 IOS_DEPLOYMENT_TARGET = "16.0"
 
+MSYS2_ROOT = os.getenv('MSYS2_ROOT') or 'C:/msys64'
 MSVC_GEN_VER = ""
 
 JOBS = CPU_COUNT
@@ -232,13 +234,13 @@ parser = argparse.ArgumentParser(prog='contribs_builder_qt.py',
 
 parser.add_argument('-c', '--clean', help="clean everything and exit (downloaded files and all temporary directories)", action='store_true')
 parser.add_argument('-r', '--rebuild', help="rebuild the contribs even if already built", action='store_true')
+parser.add_argument('-i', '--install', help="install the built Qt modules and plugins into the Qt kit (see --qt-directory)", action='store_true')
 parser.add_argument('-d', '--deploy', help="archive each target install prefix (from env/) into the deploy/ directory", action='store_true')
-parser.add_argument('-j', '--jobs', dest='jobs', type=int, help="number of parallel build jobs (default: all CPU cores)")
-parser.add_argument('--targets', dest='targets', help="specify target(s) platforms")
-parser.add_argument('--softwares', dest='softwares', help="specify software(s) to build")
+parser.add_argument('-j', '--jobs', type=int, help="number of parallel build jobs (default: all CPU cores)")
+parser.add_argument('--targets', help="specify target(s) platforms")
+parser.add_argument('--softwares', help="specify software(s) to build")
 parser.add_argument('--qt-version', dest='qtversion', help="specify a Qt version to use")
 parser.add_argument('--qt-directory', dest='qtdirectory', help="specify a custom path to the Qt install root dir (if QT_DIRECTORY or QT_ROOT_DIR environment variables aren't set)")
-parser.add_argument('--install', help="install the built Qt modules and plugins into the Qt kit (see --qt-directory)", action='store_true')
 parser.add_argument('--android-sdk', dest='androidsdk', help="specify a custom path to the android-sdk (if ANDROID_SDK_ROOT environment variable isn't set)")
 parser.add_argument('--android-ndk', dest='androidndk', help="specify a custom path to the android-ndk (if ANDROID_NDK_ROOT environment variable isn't set)")
 
@@ -248,6 +250,8 @@ if len(sys.argv) > 1:
         clean = result.clean
     if result.rebuild:
         rebuild = result.rebuild
+    if result.install:
+        install = result.install
     if result.deploy:
         deploy = result.deploy
     if result.jobs:
@@ -260,8 +264,6 @@ if len(sys.argv) > 1:
         QT_VERSION = result.qtversion
     if result.qtdirectory:
         QT_DIRECTORY = result.qtdirectory
-    if result.install:
-        install = result.install
     if result.androidsdk:
         ANDROID_SDK_ROOT = result.androidsdk
     if result.androidndk:

@@ -15,12 +15,14 @@ on:
       # - 'software,software'               generic builder (contribs_builder.py)
       # - 'software,software (Qt x.y.z)'    Qt builder (contribs_builder_qt.py)
       bundle:
-        description: "Software bundle"
+        description: "Select software bundle"
         type: choice
         options:
+          - "qtmqtt,qtconnectivity (Qt 6.8.3)"
           - "qtmqtt,qtconnectivity (Qt 6.10.3)"
           - "qtmqtt,qtconnectivity (Qt 6.11.3)"
           - "qtmqtt,qtconnectivity (Qt 6.12.1)"
+          - "maplibre-plugin (Qt 6.8.3)"
           - "maplibre-plugin (Qt 6.10.3)"
           - "maplibre-plugin (Qt 6.11.3)"
           - "maplibre-plugin (Qt 6.12.1)"
