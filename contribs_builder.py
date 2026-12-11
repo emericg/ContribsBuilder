@@ -545,15 +545,143 @@ if "libheif" in softwares_selected:
 
 ## libjxl
 VERSION_libjxl = "0.13.0"
+FILE_libjxl = "libjxl-" + VERSION_libjxl + ".tar.gz"
 DIR_libjxl = "libjxl-" + VERSION_libjxl
-URL_libjxl = "https://github.com/libjxl/libjxl.git"
+# libjxl source archives don't include its dependencies (they are git submodules)
+DEPS_libjxl = [("brotli", "google/brotli", "db24a98aed38a16de78cc05ca15cdd8dc2a0d92d"),   # v1.2.1
+               ("highway", "google/highway", "457c891775a7397bdb0376bb1031e6e027af1c48"), # 1.2.0
+               ("skcms", "google/skcms", "96d9171c94b937a1b5f0293de7309ac16311b722")]     # 2025_09_16
 
 if "libjxl" in softwares_selected:
-    # release archives don't include the git submodules: only fetch the ones the library needs
-    if not os.path.exists(src_dir + DIR_libjxl):
-        print("> Cloning " + DIR_libjxl + "...")
-        subprocess.check_call(["git", "clone", "--depth", "1", "--branch", "v" + VERSION_libjxl, URL_libjxl, DIR_libjxl], cwd=src_dir)
-        subprocess.check_call(["git", "submodule", "update", "--init", "--depth", "1", "third_party/highway", "third_party/brotli", "third_party/skcms"], cwd=src_dir + DIR_libjxl)
+    if not os.path.exists(src_dir + FILE_libjxl):
+        print("> Downloading " + FILE_libjxl + "...")
+        urllib.request.urlretrieve("https://github.com/libjxl/libjxl/archive/refs/tags/v" + VERSION_libjxl + ".tar.gz", src_dir + FILE_libjxl)
+    for dep_dir, dep_repo, dep_commit in DEPS_libjxl:
+        dep_file = dep_dir + "-" + dep_commit + ".tar.gz"
+        if not os.path.exists(src_dir + dep_file):
+            print("> Downloading " + dep_file + "...")
+            urllib.request.urlretrieve("https://github.com/" + dep_repo + "/archive/" + dep_commit + ".tar.gz", src_dir + dep_file)
+
+## BUILD SOFTWARES UTILS #######################################################
+
+def fix_libavif_pkgconfig(prefix_dir):
+    """
+    @brief Remove the aom requirement from the libavif pkg-config file of an install prefix.
+    @param prefix_dir: path of the install prefix holding libavif.
+    @note libaom is built by libavif (AVIF_CODEC_AOM=LOCAL) and merged into libavif.a, so no aom.pc is installed.
+    """
+    avif_pc = prefix_dir + "lib/pkgconfig/libavif.pc"
+    if os.path.exists(avif_pc):
+        with open(avif_pc, encoding="utf-8") as f:
+            avif_pc_lines = f.read().splitlines()
+        avif_pc_fixed = []
+        for line in avif_pc_lines:
+            if line.startswith("Requires.private:"):
+                requires = [r.strip() for r in line[len("Requires.private:"):].split(",") if r.strip()]
+                requires = [r for r in requires if r.split()[0] != "aom"]
+                line = "Requires.private: " + ", ".join(requires) if requires else "Requires.private:"
+            avif_pc_fixed.append(line)
+        if avif_pc_fixed != avif_pc_lines:
+            print("> Fixing the aom requirement of " + avif_pc)
+            with open(avif_pc, "w", encoding="utf-8") as f:
+                f.write("\n".join(avif_pc_fixed) + "\n")
+
+def fix_libheif_cmake_package(prefix_dir):
+    """
+    @brief Make the CMake package of a static libheif movable, and usable by static libheif users.
+    @param prefix_dir: path of the install prefix holding libheif.
+    @note The package links libde265 by absolute path: it's made relative to the package, so the install prefix can be moved.
+    @note The package hands libheif's own build definitions to its users (LIBHEIF_EXPORTS would make them dllexport
+          libheif's functions on Windows): a static libheif user needs LIBHEIF_STATIC_BUILD instead.
+    """
+    for heif_cmake in glob.glob(prefix_dir + "lib/cmake/libheif/*.cmake"):
+        with open(heif_cmake, encoding="utf-8") as f:
+            heif_cmake_content = f.read()
+        heif_cmake_fixed = heif_cmake_content.replace(os.path.normpath(prefix_dir).replace("\\", "/") + "/", "${_IMPORT_PREFIX}/")
+        heif_cmake_fixed = heif_cmake_fixed.replace('INTERFACE_COMPILE_DEFINITIONS "LIBHEIF_EXPORTS;HAVE_VISIBILITY"',
+                                                    'INTERFACE_COMPILE_DEFINITIONS "LIBHEIF_STATIC_BUILD"')
+        if heif_cmake_fixed != heif_cmake_content:
+            print("> Fixing absolute paths and definitions of " + heif_cmake)
+            with open(heif_cmake, "w", encoding="utf-8") as f:
+                f.write(heif_cmake_fixed)
+
+def write_libjxl_cmake_package(prefix_dir, version):
+    """
+    @brief Write a CMake package for the static libjxl of an install prefix, which libjxl doesn't provide (pkg-config files only).
+    @param prefix_dir: path of the install prefix holding libjxl, its highway and brotli libraries.
+    @param version: the libjxl version, checked by find_package(libjxl <version> CONFIG).
+    @note Its targets are libjxl::jxl (with libjxl::jxl_cms), and libjxl::jxl_threads.
+    @note The libraries are linked by path relative to the package, so the install prefix can be moved,
+          and their static definitions (JXL_STATIC_DEFINE...) are given to their users, as their pkg-config files do with --static.
+    """
+    lib_dir = prefix_dir + "lib/"
+    libraries = {}
+    for name in ["jxl", "jxl_cms", "jxl_threads", "hwy", "brotlienc", "brotlidec", "brotlicommon"]:
+        candidates = ["lib" + name + ".a", name + ".lib", name + "-static.lib", "lib" + name + "-static.a"]
+        found = [c for c in candidates if os.path.exists(lib_dir + c)]
+        if not found:
+            raise RuntimeError("libjxl CMake package: no static " + name + " library in " + lib_dir)
+        libraries[name] = "${_libjxl_prefix}/lib/" + found[0]
+
+    package_dir = lib_dir + "cmake/libjxl/"
+    os.makedirs(package_dir, exist_ok=True)
+    print("> Writing the libjxl CMake package > " + package_dir)
+
+    with open(package_dir + "libjxl-config.cmake", "w", encoding="utf-8") as f:
+        f.write("""# libjxl """ + version + """ static libraries, written by contribs_builder.py
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+
+get_filename_component(_libjxl_prefix "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+
+if(NOT TARGET libjxl::jxl)
+    add_library(libjxl::jxl_cms STATIC IMPORTED)
+    set_target_properties(libjxl::jxl_cms PROPERTIES
+        IMPORTED_LOCATION "LIB_jxl_cms"
+        IMPORTED_LINK_INTERFACE_LANGUAGES "CXX"
+        INTERFACE_INCLUDE_DIRECTORIES "${_libjxl_prefix}/include"
+        INTERFACE_COMPILE_DEFINITIONS "JXL_CMS_STATIC_DEFINE"
+        INTERFACE_LINK_LIBRARIES "$<$<NOT:$<PLATFORM_ID:Windows>>:m>")
+
+    add_library(libjxl::jxl STATIC IMPORTED)
+    set_target_properties(libjxl::jxl PROPERTIES
+        IMPORTED_LOCATION "LIB_jxl"
+        IMPORTED_LINK_INTERFACE_LANGUAGES "CXX"
+        INTERFACE_INCLUDE_DIRECTORIES "${_libjxl_prefix}/include"
+        INTERFACE_COMPILE_DEFINITIONS "JXL_STATIC_DEFINE;HWY_STATIC_DEFINE"
+        INTERFACE_LINK_LIBRARIES "libjxl::jxl_cms;LIB_hwy;LIB_brotlienc;LIB_brotlidec;LIB_brotlicommon;$<$<NOT:$<PLATFORM_ID:Windows>>:m>")
+
+    add_library(libjxl::jxl_threads STATIC IMPORTED)
+    set_target_properties(libjxl::jxl_threads PROPERTIES
+        IMPORTED_LOCATION "LIB_jxl_threads"
+        IMPORTED_LINK_INTERFACE_LANGUAGES "CXX"
+        INTERFACE_INCLUDE_DIRECTORIES "${_libjxl_prefix}/include"
+        INTERFACE_COMPILE_DEFINITIONS "JXL_THREADS_STATIC_DEFINE"
+        INTERFACE_LINK_LIBRARIES "Threads::Threads")
+endif()
+
+unset(_libjxl_prefix)
+""".replace("LIB_jxl_cms", libraries["jxl_cms"]).replace("LIB_jxl_threads", libraries["jxl_threads"])
+   .replace("LIB_jxl\"", libraries["jxl"] + "\"").replace("LIB_hwy", libraries["hwy"])
+   .replace("LIB_brotlienc", libraries["brotlienc"]).replace("LIB_brotlidec", libraries["brotlidec"])
+   .replace("LIB_brotlicommon", libraries["brotlicommon"]))
+
+    with open(package_dir + "libjxl-config-version.cmake", "w", encoding="utf-8") as f:
+        f.write("""# libjxl """ + version + """ static libraries, written by contribs_builder.py
+# Compatible with any requested version up to this one (CMake's AnyNewerVersion)
+
+set(PACKAGE_VERSION \"""" + version + """\")
+
+if(PACKAGE_FIND_VERSION VERSION_GREATER PACKAGE_VERSION)
+    set(PACKAGE_VERSION_COMPATIBLE FALSE)
+else()
+    set(PACKAGE_VERSION_COMPATIBLE TRUE)
+    if(PACKAGE_FIND_VERSION VERSION_EQUAL PACKAGE_VERSION)
+        set(PACKAGE_VERSION_EXACT TRUE)
+    endif()
+endif()
+""")
 
 ## BUILD SOFTWARES #############################################################
 
@@ -651,7 +779,9 @@ for TARGET in TARGETS:
         mbedtls_shared = "Off" if OS_TARGET == "windows" else "On"
 
         print("> Building mbedTLS")
-        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DUSE_SHARED_MBEDTLS_LIBRARY=" + mbedtls_shared, "-DMBEDTLS_FATAL_WARNINGS=Off", "-DUNSAFE_BUILD=Off", "-DENABLE_TESTING=Off", "-DENABLE_PROGRAMS=Off", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_mbedtls + "/build")
+        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DUSE_SHARED_MBEDTLS_LIBRARY=" + mbedtls_shared,
+                                           "-DMBEDTLS_FATAL_WARNINGS=Off", "-DUNSAFE_BUILD=Off", "-DENABLE_TESTING=Off", "-DENABLE_PROGRAMS=Off",
+                                           "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_mbedtls + "/build")
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_mbedtls + "/build")
         subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_mbedtls + "/build")
 
@@ -724,7 +854,8 @@ for TARGET in TARGETS:
         os.makedirs(build_dir + DIR_libexif + "/build", exist_ok=True)
 
         print("> Building libexif")
-        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_libexif + "/build")
+        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static,
+                                           "-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_libexif + "/build")
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_libexif + "/build")
         subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_libexif + "/build")
 
@@ -737,12 +868,14 @@ for TARGET in TARGETS:
 
         # utfcpp comes bundled with the taglib release archive
         print("> Building utfcpp")
-        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_taglib_utfcpp + "/build")
+        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static,
+                                           "-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_taglib_utfcpp + "/build")
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_taglib_utfcpp + "/build")
         subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_taglib_utfcpp + "/build")
 
         print("> Building taglib")
-        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE", "-Dutf8cpp_DIR=" + env_prefix_dir + "share/utf8cpp/cmake", "-Dutf8cpp_INCLUDE_DIR=" + env_prefix_dir + "include/utf8cpp", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_taglib + "/build")
+        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE",
+                                           "-Dutf8cpp_DIR=" + env_prefix_dir + "share/utf8cpp/cmake", "-Dutf8cpp_INCLUDE_DIR=" + env_prefix_dir + "include/utf8cpp", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_taglib + "/build")
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_taglib + "/build")
         subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_taglib + "/build")
 
@@ -753,7 +886,8 @@ for TARGET in TARGETS:
             zipMV.extractall(build_dir)
 
         print("> Building minivideo")
-        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_minivideo + "/minivideo/build")
+        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static,
+                                           "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_minivideo + "/minivideo/build")
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_minivideo + "/minivideo/build")
         subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_minivideo + "/minivideo/build")
 
@@ -785,6 +919,8 @@ for TARGET in TARGETS:
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_libavif + "/build")
         subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_libavif + "/build")
 
+        fix_libavif_pkgconfig(env_prefix_dir)
+
     ## libheif
     if "libheif" in softwares_selected:
         if not os.path.isdir(build_dir + DIR_libde265):
@@ -809,28 +945,29 @@ for TARGET in TARGETS:
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_libheif + "/build")
         subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_libheif + "/build")
 
-        # the libheif CMake package links libde265 by absolute path: make it relative to the package, so it can be moved
-        for heif_cmake in glob.glob(env_prefix_dir + "lib/cmake/libheif/*.cmake"):
-            with open(heif_cmake, encoding="utf-8") as f:
-                heif_cmake_content = f.read()
-            heif_cmake_fixed = heif_cmake_content.replace(os.path.normpath(env_prefix_dir).replace("\\", "/") + "/", "${_IMPORT_PREFIX}/")
-            if heif_cmake_fixed != heif_cmake_content:
-                print("> Fixing absolute paths of " + heif_cmake)
-                with open(heif_cmake, "w", encoding="utf-8") as f:
-                    f.write(heif_cmake_fixed)
+        fix_libheif_cmake_package(env_prefix_dir)
 
     ## libjxl
     if "libjxl" in softwares_selected:
+        if not os.path.isdir(build_dir + DIR_libjxl):
+            tarfile.open(src_dir + FILE_libjxl).extractall(build_dir)
+            # each dependency archive extracts to '<dir>-<commit>/', moved over the empty submodule directory
+            for dep_dir, dep_repo, dep_commit in DEPS_libjxl:
+                third_party_dir = build_dir + DIR_libjxl + "/third_party/"
+                tarfile.open(src_dir + dep_dir + "-" + dep_commit + ".tar.gz").extractall(third_party_dir)
+                shutil.rmtree(third_party_dir + dep_dir, ignore_errors=True)
+                os.rename(third_party_dir + dep_dir + "-" + dep_commit, third_party_dir + dep_dir)
         os.makedirs(build_dir + DIR_libjxl + "/build", exist_ok=True)
 
-        # highway, brotli and skcms come from the libjxl submodules
         print("> Building libjxl")
         subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + ["-DBUILD_TESTING=OFF", "-DJPEGXL_ENABLE_TOOLS=OFF",
                               "-DJPEGXL_ENABLE_DOXYGEN=OFF", "-DJPEGXL_ENABLE_MANPAGES=OFF", "-DJPEGXL_ENABLE_BENCHMARK=OFF",
                               "-DJPEGXL_ENABLE_EXAMPLES=OFF", "-DJPEGXL_ENABLE_JNI=OFF", "-DJPEGXL_ENABLE_SJPEG=OFF", "-DJPEGXL_ENABLE_OPENEXR=OFF",
-                              "-DJPEGXL_ENABLE_SKCMS=ON", "-DJPEGXL_BUNDLE_LIBPNG=OFF", "-DJPEGXL_ENABLE_TCMALLOC=OFF", src_dir + DIR_libjxl], cwd=build_dir + DIR_libjxl + "/build", env=codecs_env)
+                              "-DJPEGXL_ENABLE_SKCMS=ON", "-DJPEGXL_BUNDLE_LIBPNG=OFF", "-DJPEGXL_ENABLE_TCMALLOC=OFF", ".."], cwd=build_dir + DIR_libjxl + "/build", env=codecs_env)
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_libjxl + "/build")
         subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_libjxl + "/build")
+
+        write_libjxl_cmake_package(env_prefix_dir, VERSION_libjxl)
 
     #### DEPLOY ####
 
