@@ -156,6 +156,9 @@ def autotools_env(os_target, arch_target, android_ndk, android_api):
         arch_flags = " ".join("-arch " + arch for arch in archs)
         for var in ["CFLAGS", "CXXFLAGS", "LDFLAGS"]:
             env[var] = (env.get(var, "") + " " + arch_flags).strip()
+        # autoconf only defaults to '-g -O2' when CFLAGS is unset
+        for var in ["CFLAGS", "CXXFLAGS"]:
+            env[var] += " -O2" + (" -g" if DEBUG_SYMBOLS else "")
         return env, ["--disable-dependency-tracking"]
 
     if os_target == "android":
@@ -181,19 +184,72 @@ def deploy_archive(root_dir, prefix_subdir, archive_path):
     @param prefix_subdir: path of the install prefix to archive, relative to root_dir (ex: linux_x86_64/usr).
     @param archive_path: path of the archive to create, without its extension.
     @return the path of the created archive, or None if the install prefix is empty (nothing was built for that target).
-    @note Archived paths start with prefix_subdir, so extracting the archive into another root_dir
-          puts the install prefix where it belongs, and archives of other targets or bundles merge into the same tree.
+    @note Archived paths start with prefix_subdir, so extracting the archive into another root_dir puts the install prefix where it belongs, and archives of other targets or bundles merge into the same tree.
     @note Symbolic links are stored as links, not followed.
+    @note Builds with debug symbols (--debug-symbols) get a '-dbg' suffix, so both kinds of archives never mix.
     """
     env_prefix_dir = os.path.join(root_dir, prefix_subdir)
     if not os.path.isdir(env_prefix_dir) or not os.listdir(env_prefix_dir):
         print("> Nothing to deploy from " + env_prefix_dir)
         return None
-    archive_file = archive_path + ".tar.xz"
+    archive_file = archive_path + ("-dbg" if DEBUG_SYMBOLS else "") + ".tar.xz"
     print("> Deploying " + env_prefix_dir + " > to archive > " + archive_file)
     with tarfile.open(archive_file, "w:xz") as tar:
         tar.add(env_prefix_dir, arcname=prefix_subdir)
     return archive_file
+
+def deploy_debug_symbols(os_target, prefix_dir, build_dir):
+    """
+    @brief Put the debug symbols that live outside of the libraries next to them, in the install prefix (--debug-symbols only).
+    @param os_target: the target OS, as used in TARGETS.
+    @param prefix_dir: path of the install prefix, searched recursively.
+    @param build_dir: path of the target build directory, searched recursively for the Windows PDB files.
+    @note macOS: the DWARF stays in the build tree object files, dsymutil gathers it into a .dSYM bundle next to each library (next to its framework, for a framework).
+    @note Windows: the linker writes a PDB next to each DLL in the build tree, it's copied next to the installed DLL.
+    @note Linux and Android libraries hold their debug symbols, iOS libraries are static: nothing to do.
+    """
+    if not DEBUG_SYMBOLS or os_target not in ["macOS", "windows"] or not os.path.isdir(prefix_dir):
+        return
+
+    if os_target == "macOS":
+        for root, dirs, files in os.walk(prefix_dir):
+            dirs[:] = [d for d in dirs if not d.endswith(".dSYM")]
+            for name in files:
+                path = os.path.join(root, name)
+                if os.path.islink(path) or name.endswith(".a"):
+                    continue
+                with open(path, "rb") as f:
+                    header = f.read(16)
+                # Mach-O 64-bit dylib (6) or bundle (8), or universal binary
+                if len(header) < 16:
+                    continue
+                if header[0:4] == b"\xcf\xfa\xed\xfe":
+                    if int.from_bytes(header[12:16], "little") not in [6, 8]:
+                        continue
+                elif header[0:4] != b"\xca\xfe\xba\xbe":
+                    continue
+                bundle = path[:path.index(".framework/") + len(".framework")] if ".framework/" in path else path
+                dsym = bundle + ".dSYM"
+                if os.path.isdir(dsym):
+                    shutil.rmtree(dsym)
+                result = subprocess.run(["dsymutil", path, "-o", dsym], capture_output=True, text=True)
+                if result.returncode != 0 or "no debug symbols" in result.stdout + result.stderr:
+                    shutil.rmtree(dsym, ignore_errors=True)
+                    continue
+                print("> Debug symbols > " + dsym)
+
+    if os_target == "windows":
+        pdb_files = {}
+        for root, dirs, files in os.walk(build_dir):
+            dirs[:] = [d for d in dirs if d != "CMakeFiles"]
+            for name in files:
+                if name.lower().endswith(".pdb"):
+                    pdb_files.setdefault(name[:-4].lower(), os.path.join(root, name))
+        for root, dirs, files in os.walk(prefix_dir):
+            for name in files:
+                if name.lower().endswith(".dll") and name[:-4].lower() in pdb_files:
+                    shutil.copy2(pdb_files[name[:-4].lower()], os.path.join(root, name[:-4] + ".pdb"))
+                    print("> Debug symbols > " + os.path.join(root, name[:-4] + ".pdb"))
 
 ## SETTINGS ####################################################################
 
@@ -231,6 +287,8 @@ MSVC_GEN_VER = ""
 
 JOBS = CPU_COUNT
 
+DEBUG_SYMBOLS = False
+
 ## ARGUMENTS ###################################################################
 
 parser = argparse.ArgumentParser(prog='contribs_builder.py',
@@ -248,6 +306,7 @@ parser.add_argument('--qt-version', dest='qtversion', help="specify a Qt version
 parser.add_argument('--qt-directory', dest='qtdirectory', help="specify a custom path to the Qt install root dir (if QT_DIRECTORY or QT_ROOT_DIR environment variables aren't set)")
 parser.add_argument('--android-sdk', dest='androidsdk', help="specify a custom path to the android-sdk (if ANDROID_SDK_ROOT environment variable isn't set)")
 parser.add_argument('--android-ndk', dest='androidndk', help="specify a custom path to the android-ndk (if ANDROID_NDK_ROOT environment variable isn't set)")
+parser.add_argument('--debug-symbols', dest='debugsymbols', help="build with debug symbols, and install the libraries unstripped (default: stripped)", action='store_true')
 
 if len(sys.argv) > 1:
     result = parser.parse_args()
@@ -273,6 +332,12 @@ if len(sys.argv) > 1:
         ANDROID_SDK_ROOT = result.androidsdk
     if result.androidndk:
         ANDROID_NDK_ROOT = result.androidndk
+    if result.debugsymbols:
+        DEBUG_SYMBOLS = True
+
+# Release builds, with debug symbols (libraries installed as built) or without (shared libraries installed stripped)
+BUILD_TYPE = "RelWithDebInfo" if DEBUG_SYMBOLS else "Release"
+INSTALL_STRIP = [] if DEBUG_SYMBOLS else ["--strip"]
 
 if len(softwares_selected) == 0:
     softwares_selected = softwares
@@ -372,6 +437,9 @@ print("TARGETS selected:\n" + str(TARGETS) + "\n")
 # > softwares recap:
 print("SOFTWARES selected:\n" + str(softwares_selected) + "\n")
 
+# > debug symbols recap:
+print("DEBUG SYMBOLS:\n" + ("yes" if DEBUG_SYMBOLS else "no (shared libraries stripped)") + "\n")
+
 ## DOWNLOAD TOOLS ##############################################################
 
 # Not needed ATM
@@ -428,7 +496,7 @@ if "libexif" in softwares_selected:
         print("> Downloading " + FILE_libexif + "...")
         urllib.request.urlretrieve("https://github.com/emericg/libexif/archive/master.zip", src_dir + FILE_libexif)
 
-## taglib (version: 2.3.2)
+## taglib
 VERSION_taglib = "2.3.2"
 FILE_taglib = "taglib-" + VERSION_taglib + ".tar.gz"
 DIR_taglib = "taglib-" + VERSION_taglib
@@ -499,8 +567,6 @@ for TARGET in TARGETS:
     build_dir = contribs_dir + "/build/" + OS_TARGET + "_" + ARCH_TARGET + "/"
     env_dir = contribs_dir + "/env/" + OS_TARGET + "_" + ARCH_TARGET + "/"
     env_prefix_dir = env_dir + "usr/"
-    qt6_dir = QT_DIRECTORY + "/" + QT_VERSION + "/" + QT_TARGET + "/"
-    qt6_bin_dir = QT_DIRECTORY + "/" + QT_VERSION + "/" + QT_TARGET + "/bin/"
 
     os.makedirs(build_dir, exist_ok=True)
     os.makedirs(env_prefix_dir, exist_ok=True)
@@ -509,8 +575,6 @@ for TARGET in TARGETS:
     print("- build_dir : " + build_dir)
     print("- env_dir : " + env_dir)
     print("- env_prefix_dir : " + env_prefix_dir)
-    print("- qt6_dir : " + qt6_dir)
-    print("- qt6_bin_dir : " + qt6_bin_dir)
 
     ## CMAKE command selection
     CMAKE_cmd = ["cmake"]
@@ -587,9 +651,9 @@ for TARGET in TARGETS:
         mbedtls_shared = "Off" if OS_TARGET == "windows" else "On"
 
         print("> Building mbedTLS")
-        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=Release", "-DUSE_SHARED_MBEDTLS_LIBRARY=" + mbedtls_shared, "-DMBEDTLS_FATAL_WARNINGS=Off", "-DUNSAFE_BUILD=Off", "-DENABLE_TESTING=Off", "-DENABLE_PROGRAMS=Off", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_mbedtls + "/build")
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_mbedtls + "/build")
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_mbedtls + "/build")
+        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DUSE_SHARED_MBEDTLS_LIBRARY=" + mbedtls_shared, "-DMBEDTLS_FATAL_WARNINGS=Off", "-DUNSAFE_BUILD=Off", "-DENABLE_TESTING=Off", "-DENABLE_PROGRAMS=Off", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_mbedtls + "/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_mbedtls + "/build")
+        subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_mbedtls + "/build")
 
     ## libusb & libmtp & librtlsdr
     if {"libusb", "libmtp", "librtlsdr"} & set(softwares_selected):
@@ -609,7 +673,7 @@ for TARGET in TARGETS:
             print("> Building libUSB")
             subprocess.check_call(["./configure"] + libusb_args, cwd=build_dir + DIR_libusb, env=AUTOTOOLS_env)
             subprocess.check_call(["make", "-j" + str(JOBS)], cwd=build_dir + DIR_libusb, env=AUTOTOOLS_env)
-            subprocess.check_call(["make", "install"], cwd=build_dir + DIR_libusb, env=AUTOTOOLS_env)
+            subprocess.check_call(["make", "install" if DEBUG_SYMBOLS else "install-strip"], cwd=build_dir + DIR_libusb, env=AUTOTOOLS_env)
 
         if "libmtp" in softwares_selected:
             if AUTOTOOLS_env is None or OS_TARGET not in ["linux", "macOS"]:
@@ -626,7 +690,7 @@ for TARGET in TARGETS:
                 print("> Building libMTP")
                 subprocess.check_call(["./configure"] + libmtp_args, cwd=build_dir + DIR_libmtp, env=libmtp_env)
                 subprocess.check_call(["make", "-j" + str(JOBS)], cwd=build_dir + DIR_libmtp, env=libmtp_env)
-                subprocess.check_call(["make", "install"], cwd=build_dir + DIR_libmtp, env=libmtp_env)
+                subprocess.check_call(["make", "install" if DEBUG_SYMBOLS else "install-strip"], cwd=build_dir + DIR_libmtp, env=libmtp_env)
 
         if "librtlsdr" in softwares_selected:
             if AUTOTOOLS_env is None or OS_TARGET not in ["linux", "macOS"]:
@@ -647,9 +711,9 @@ for TARGET in TARGETS:
                 librtlsdr_args = ["-DDETACH_KERNEL_DRIVER=" + librtlsdr_detach, "-DINSTALL_UDEV_RULES=OFF"]
 
                 print("> Building libRtlSdr")
-                subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=Release"] + librtlsdr_args + ["-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_librtlsdr + "/build", env=librtlsdr_env)
-                subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_librtlsdr + "/build", env=librtlsdr_env)
-                subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_librtlsdr + "/build", env=librtlsdr_env)
+                subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE] + librtlsdr_args + ["-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_librtlsdr + "/build", env=librtlsdr_env)
+                subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_librtlsdr + "/build", env=librtlsdr_env)
+                subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_librtlsdr + "/build", env=librtlsdr_env)
 
     ## libexif
     if "libexif" in softwares_selected:
@@ -660,9 +724,9 @@ for TARGET in TARGETS:
         os.makedirs(build_dir + DIR_libexif + "/build", exist_ok=True)
 
         print("> Building libexif")
-        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_libexif + "/build")
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_libexif + "/build")
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_libexif + "/build")
+        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_libexif + "/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_libexif + "/build")
+        subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_libexif + "/build")
 
     ## taglib
     if "taglib" in softwares_selected:
@@ -673,14 +737,14 @@ for TARGET in TARGETS:
 
         # utfcpp comes bundled with the taglib release archive
         print("> Building utfcpp")
-        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_taglib_utfcpp + "/build")
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_taglib_utfcpp + "/build")
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_taglib_utfcpp + "/build")
+        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_taglib_utfcpp + "/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_taglib_utfcpp + "/build")
+        subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_taglib_utfcpp + "/build")
 
         print("> Building taglib")
-        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE", "-Dutf8cpp_DIR=" + env_prefix_dir + "share/utf8cpp/cmake", "-Dutf8cpp_INCLUDE_DIR=" + env_prefix_dir + "include/utf8cpp", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_taglib + "/build")
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_taglib + "/build")
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_taglib + "/build")
+        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=TRUE", "-Dutf8cpp_DIR=" + env_prefix_dir + "share/utf8cpp/cmake", "-Dutf8cpp_INCLUDE_DIR=" + env_prefix_dir + "include/utf8cpp", "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_taglib + "/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_taglib + "/build")
+        subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_taglib + "/build")
 
     ## minivideo
     if "minivideo" in softwares_selected:
@@ -689,14 +753,14 @@ for TARGET in TARGETS:
             zipMV.extractall(build_dir)
 
         print("> Building minivideo")
-        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_minivideo + "/minivideo/build")
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_minivideo + "/minivideo/build")
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_minivideo + "/minivideo/build")
+        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DBUILD_SHARED_LIBS:BOOL=" + build_shared, "-DBUILD_STATIC_LIBS:BOOL=" + build_static, "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_minivideo + "/minivideo/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_minivideo + "/minivideo/build")
+        subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_minivideo + "/minivideo/build")
 
     ## image codecs (libavif, libheif, libjxl)
     if {"libavif", "libheif", "libjxl"} & set(softwares_selected):
         # Static libraries, so they can be linked into static image format plugins (ex: in an application)
-        codecs_args = ["-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+        codecs_args = ["-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DBUILD_SHARED_LIBS=OFF", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
                        "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, "-DCMAKE_INSTALL_LIBDIR=lib", "-DCMAKE_PREFIX_PATH=" + env_prefix_dir]
         if OS_TARGET == "android":
             # the NDK toolchain only searches its sysroot: add the install prefix
@@ -718,8 +782,8 @@ for TARGET in TARGETS:
         print("> Building libavif")
         subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + ["-DAVIF_CODEC_AOM=LOCAL", "-DAVIF_LIBYUV=OFF", "-DAVIF_LIBSHARPYUV=OFF",
                               "-DAVIF_ZLIBPNG=OFF", "-DAVIF_JPEG=OFF", "-DAVIF_BUILD_APPS=OFF", "-DAVIF_BUILD_TESTS=OFF", "-DVCPKG_TARGET_TRIPLET=static", ".."], cwd=build_dir + DIR_libavif + "/build", env=codecs_env)
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_libavif + "/build")
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_libavif + "/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_libavif + "/build")
+        subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_libavif + "/build")
 
     ## libheif
     if "libheif" in softwares_selected:
@@ -732,8 +796,8 @@ for TARGET in TARGETS:
 
         print("> Building libde265")
         subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + ["-DENABLE_DECODER=OFF", "-DENABLE_ENCODER=OFF", "-DENABLE_SDL=OFF", ".."], cwd=build_dir + DIR_libde265 + "/build", env=codecs_env)
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_libde265 + "/build")
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_libde265 + "/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_libde265 + "/build")
+        subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_libde265 + "/build")
 
         # HEVC decoding only (libde265): every other codec is explicitly disabled, so none gets picked from the host
         print("> Building libheif")
@@ -742,8 +806,8 @@ for TARGET in TARGETS:
                               "-DWITH_DAV1D=OFF", "-DWITH_RAV1E=OFF", "-DWITH_SvtEnc=OFF", "-DWITH_JPEG_DECODER=OFF", "-DWITH_JPEG_ENCODER=OFF",
                               "-DWITH_OpenJPEG_DECODER=OFF", "-DWITH_OpenJPEG_ENCODER=OFF", "-DWITH_FFMPEG_DECODER=OFF", "-DWITH_LIBSHARPYUV=OFF",
                               "-DWITH_EXAMPLES=OFF", "-DWITH_GDK_PIXBUF=OFF", "-DBUILD_TESTING=OFF", "-DBUILD_DOCUMENTATION=OFF", ".."], cwd=build_dir + DIR_libheif + "/build", env=codecs_env)
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_libheif + "/build")
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_libheif + "/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_libheif + "/build")
+        subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_libheif + "/build")
 
         # the libheif CMake package links libde265 by absolute path: make it relative to the package, so it can be moved
         for heif_cmake in glob.glob(env_prefix_dir + "lib/cmake/libheif/*.cmake"):
@@ -765,10 +829,12 @@ for TARGET in TARGETS:
                               "-DJPEGXL_ENABLE_DOXYGEN=OFF", "-DJPEGXL_ENABLE_MANPAGES=OFF", "-DJPEGXL_ENABLE_BENCHMARK=OFF",
                               "-DJPEGXL_ENABLE_EXAMPLES=OFF", "-DJPEGXL_ENABLE_JNI=OFF", "-DJPEGXL_ENABLE_SJPEG=OFF", "-DJPEGXL_ENABLE_OPENEXR=OFF",
                               "-DJPEGXL_ENABLE_SKCMS=ON", "-DJPEGXL_BUNDLE_LIBPNG=OFF", "-DJPEGXL_ENABLE_TCMALLOC=OFF", src_dir + DIR_libjxl], cwd=build_dir + DIR_libjxl + "/build", env=codecs_env)
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", "Release"], cwd=build_dir + DIR_libjxl + "/build")
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "install", "--config", "Release"], cwd=build_dir + DIR_libjxl + "/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_libjxl + "/build")
+        subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_libjxl + "/build")
 
     #### DEPLOY ####
+
+    deploy_debug_symbols(OS_TARGET, env_prefix_dir, build_dir)
 
     if deploy:
         deploy_archive(contribs_dir + "/env/", OS_TARGET + "_" + ARCH_TARGET + "/usr", deploy_dir + "-".join(softwares_selected) + "_" + OS_TARGET + "_" + ARCH_TARGET)

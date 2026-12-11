@@ -151,6 +151,9 @@ def autotools_env(os_target, arch_target, android_ndk, android_api):
         arch_flags = " ".join("-arch " + arch for arch in archs)
         for var in ["CFLAGS", "CXXFLAGS", "LDFLAGS"]:
             env[var] = (env.get(var, "") + " " + arch_flags).strip()
+        # autoconf only defaults to '-g -O2' when CFLAGS is unset
+        for var in ["CFLAGS", "CXXFLAGS"]:
+            env[var] += " -O2" + (" -g" if DEBUG_SYMBOLS else "")
         return env, ["--disable-dependency-tracking"]
 
     if os_target == "android":
@@ -176,19 +179,72 @@ def deploy_archive(root_dir, prefix_subdir, archive_path):
     @param prefix_subdir: path of the install prefix to archive, relative to root_dir (ex: linux_x86_64/usr).
     @param archive_path: path of the archive to create, without its extension.
     @return the path of the created archive, or None if the install prefix is empty (nothing was built for that target).
-    @note Archived paths start with prefix_subdir, so extracting the archive into another root_dir
-          puts the install prefix where it belongs, and archives of other targets or bundles merge into the same tree.
+    @note Archived paths start with prefix_subdir, so extracting the archive into another root_dir puts the install prefix where it belongs, and archives of other targets or bundles merge into the same tree.
     @note Symbolic links are stored as links, not followed.
+    @note Builds with debug symbols (--debug-symbols) get a '-dbg' suffix, so both kinds of archives never mix.
     """
     env_prefix_dir = os.path.join(root_dir, prefix_subdir)
     if not os.path.isdir(env_prefix_dir) or not os.listdir(env_prefix_dir):
         print("> Nothing to deploy from " + env_prefix_dir)
         return None
-    archive_file = archive_path + ".tar.xz"
+    archive_file = archive_path + ("-dbg" if DEBUG_SYMBOLS else "") + ".tar.xz"
     print("> Deploying " + env_prefix_dir + " > to archive > " + archive_file)
     with tarfile.open(archive_file, "w:xz") as tar:
         tar.add(env_prefix_dir, arcname=prefix_subdir)
     return archive_file
+
+def deploy_debug_symbols(os_target, prefix_dir, build_dir):
+    """
+    @brief Put the debug symbols that live outside of the libraries next to them, in the install prefix (--debug-symbols only).
+    @param os_target: the target OS, as used in TARGETS.
+    @param prefix_dir: path of the install prefix, searched recursively.
+    @param build_dir: path of the target build directory, searched recursively for the Windows PDB files.
+    @note macOS: the DWARF stays in the build tree object files, dsymutil gathers it into a .dSYM bundle next to each library (next to its framework, for a framework).
+    @note Windows: the linker writes a PDB next to each DLL in the build tree, it's copied next to the installed DLL.
+    @note Linux and Android libraries hold their debug symbols, iOS libraries are static: nothing to do.
+    """
+    if not DEBUG_SYMBOLS or os_target not in ["macOS", "windows"] or not os.path.isdir(prefix_dir):
+        return
+
+    if os_target == "macOS":
+        for root, dirs, files in os.walk(prefix_dir):
+            dirs[:] = [d for d in dirs if not d.endswith(".dSYM")]
+            for name in files:
+                path = os.path.join(root, name)
+                if os.path.islink(path) or name.endswith(".a"):
+                    continue
+                with open(path, "rb") as f:
+                    header = f.read(16)
+                # Mach-O 64-bit dylib (6) or bundle (8), or universal binary
+                if len(header) < 16:
+                    continue
+                if header[0:4] == b"\xcf\xfa\xed\xfe":
+                    if int.from_bytes(header[12:16], "little") not in [6, 8]:
+                        continue
+                elif header[0:4] != b"\xca\xfe\xba\xbe":
+                    continue
+                bundle = path[:path.index(".framework/") + len(".framework")] if ".framework/" in path else path
+                dsym = bundle + ".dSYM"
+                if os.path.isdir(dsym):
+                    shutil.rmtree(dsym)
+                result = subprocess.run(["dsymutil", path, "-o", dsym], capture_output=True, text=True)
+                if result.returncode != 0 or "no debug symbols" in result.stdout + result.stderr:
+                    shutil.rmtree(dsym, ignore_errors=True)
+                    continue
+                print("> Debug symbols > " + dsym)
+
+    if os_target == "windows":
+        pdb_files = {}
+        for root, dirs, files in os.walk(build_dir):
+            dirs[:] = [d for d in dirs if d != "CMakeFiles"]
+            for name in files:
+                if name.lower().endswith(".pdb"):
+                    pdb_files.setdefault(name[:-4].lower(), os.path.join(root, name))
+        for root, dirs, files in os.walk(prefix_dir):
+            for name in files:
+                if name.lower().endswith(".dll") and name[:-4].lower() in pdb_files:
+                    shutil.copy2(pdb_files[name[:-4].lower()], os.path.join(root, name[:-4] + ".pdb"))
+                    print("> Debug symbols > " + os.path.join(root, name[:-4] + ".pdb"))
 
 ## SETTINGS ####################################################################
 
@@ -226,6 +282,8 @@ MSVC_GEN_VER = ""
 
 JOBS = CPU_COUNT
 
+DEBUG_SYMBOLS = False
+
 ## ARGUMENTS ###################################################################
 
 parser = argparse.ArgumentParser(prog='contribs_builder_qt.py',
@@ -243,6 +301,7 @@ parser.add_argument('--qt-version', dest='qtversion', help="specify a Qt version
 parser.add_argument('--qt-directory', dest='qtdirectory', help="specify a custom path to the Qt install root dir (if QT_DIRECTORY or QT_ROOT_DIR environment variables aren't set)")
 parser.add_argument('--android-sdk', dest='androidsdk', help="specify a custom path to the android-sdk (if ANDROID_SDK_ROOT environment variable isn't set)")
 parser.add_argument('--android-ndk', dest='androidndk', help="specify a custom path to the android-ndk (if ANDROID_NDK_ROOT environment variable isn't set)")
+parser.add_argument('--debug-symbols', dest='debugsymbols', help="build with debug symbols, and install the libraries unstripped (default: stripped)", action='store_true')
 
 if len(sys.argv) > 1:
     result = parser.parse_args()
@@ -268,6 +327,12 @@ if len(sys.argv) > 1:
         ANDROID_SDK_ROOT = result.androidsdk
     if result.androidndk:
         ANDROID_NDK_ROOT = result.androidndk
+    if result.debugsymbols:
+        DEBUG_SYMBOLS = True
+
+# Release builds, with debug symbols (libraries installed as built) or without (shared libraries installed stripped)
+BUILD_TYPE = "RelWithDebInfo" if DEBUG_SYMBOLS else "Release"
+INSTALL_STRIP = [] if DEBUG_SYMBOLS else ["--strip"]
 
 if len(softwares_selected) == 0:
     softwares_selected = softwares
@@ -366,6 +431,9 @@ print("TARGETS selected:\n" + str(TARGETS) + "\n")
 
 # > softwares recap:
 print("SOFTWARES selected:\n" + str(softwares_selected) + "\n")
+
+# > debug symbols recap:
+print("DEBUG SYMBOLS:\n" + ("yes" if DEBUG_SYMBOLS else "no (shared libraries stripped)") + "\n")
 
 ## DOWNLOAD TOOLS ##############################################################
 
@@ -603,7 +671,7 @@ for TARGET in TARGETS:
         print("> Building QtMqtt")
         subprocess.check_call([QT_CONF_MODULE_cmd, ".."] + QT_CONF_MODULE_args, cwd=build_dir + DIR_qtmqtt + "/build")
         subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "all"], cwd=build_dir + DIR_qtmqtt + "/build")
-        subprocess.check_call(["cmake", "--install", ".", "--prefix", env_prefix_dir], cwd=build_dir + DIR_qtmqtt + "/build")
+        subprocess.check_call(["cmake", "--install", ".", "--prefix", env_prefix_dir] + INSTALL_STRIP, cwd=build_dir + DIR_qtmqtt + "/build")
 
     ## QtConnectivity (patched)
     if "qtconnectivity" in softwares_selected:
@@ -619,7 +687,7 @@ for TARGET in TARGETS:
             # (Qt 6.12 pins AGP 9.2.1, not present in older Gradle caches) and cache it for later builds.
             subprocess.check_call([QT_CONF_MODULE_cmd, ".."] + QT_CONF_MODULE_args + ["-DQT_ALLOW_DOWNLOAD=ON"], cwd=build_dir + DIR_qtconnectivity + "/build")
             subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--target", "all"], cwd=build_dir + DIR_qtconnectivity + "/build")
-            subprocess.check_call(["cmake", "--install", ".", "--prefix", env_prefix_dir], cwd=build_dir + DIR_qtconnectivity + "/build")
+            subprocess.check_call(["cmake", "--install", ".", "--prefix", env_prefix_dir] + INSTALL_STRIP, cwd=build_dir + DIR_qtconnectivity + "/build")
 
     ## maplibre-native-qt (build)
     if "maplibre-plugin" in softwares_selected:
@@ -636,9 +704,9 @@ for TARGET in TARGETS:
             maplibre_backend = "-DMLN_WITH_OPENGL=ON"
 
         print("> Building maplibre-native-qt")
-        subprocess.check_call(CMAKE_qt_cmd + [src_dir + DIR_maplibre, "-GNinja", "-DCMAKE_BUILD_TYPE=Release", maplibre_backend, "-DMLN_QT_WITH_WIDGETS=OFF", "-DMLN_QT_WITH_INTERNAL_ICU=ON", "-DCMAKE_INSTALL_PREFIX=" + pathToQtInstall], cwd=build_dir + DIR_maplibre + "/build")
+        subprocess.check_call(CMAKE_qt_cmd + [src_dir + DIR_maplibre, "-GNinja", "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, maplibre_backend, "-DMLN_QT_WITH_WIDGETS=OFF", "-DMLN_QT_WITH_INTERNAL_ICU=ON", "-DCMAKE_INSTALL_PREFIX=" + pathToQtInstall], cwd=build_dir + DIR_maplibre + "/build")
         subprocess.check_call(["ninja", "-j" + str(JOBS)], cwd=build_dir + DIR_maplibre + "/build")
-        subprocess.check_call(["cmake", "--install", ".", "--prefix", env_prefix_dir], cwd=build_dir + DIR_maplibre + "/build")
+        subprocess.check_call(["cmake", "--install", ".", "--prefix", env_prefix_dir] + INSTALL_STRIP, cwd=build_dir + DIR_maplibre + "/build")
 
     ## maplibre-native-qt (install)
     if "maplibre-plugin-bin" in softwares_selected:

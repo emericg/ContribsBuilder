@@ -2,12 +2,13 @@
 
 Standalone build scripts for third party "contribs", usable alone or together:
 
-> contribs_builder.py          (generic libraries)
+> contribs_builder.py           (generic libraries builder)
 
-> contribs_builder_qt.py       (Qt modules & plugins)
+> contribs_builder_qt.py        (Qt modules & plugins builder)
+
 
 > [!NOTE]
-> Run them from the directory that will hold the contribs (ex: an application 'contribs/' folder).
+> Run them directly from an application contribs/ directory.
 
 > [!NOTE]
 > Or use them from a GitHub action, and collect the produced binaries to easily install them elsewere later.
