@@ -26,6 +26,7 @@ on:
           - "maplibre-plugin (Qt 6.10.3)"
           - "maplibre-plugin (Qt 6.11.3)"
           - "maplibre-plugin (Qt 6.12.1)"
+          - "avif-plugin,heic-plugin,jpegxl-plugin (Qt 6.8.3)"
           - "mbedtls"
           - "libusb,libmtp,librtlsdr"
           - "libexif,taglib,minivideo"

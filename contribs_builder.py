@@ -683,6 +683,26 @@ else()
 endif()
 """)
 
+def android_pkgconfig_cleanup(os_target, pkgconfig_dir):
+    """
+    @brief Remove the private link flags that don't apply to Android from the pkg-config files of a prefix.
+    @param os_target: the target OS, nothing is done unless it's "android".
+    @param pkgconfig_dir: path of the pkg-config directory to clean.
+    @note Android has no libpthread (pthreads are part of libc), and the NDK links its own C++ runtime (libc++_shared)
+    """
+    if os_target != "android" or not os.path.isdir(pkgconfig_dir):
+        return
+    for name in os.listdir(pkgconfig_dir):
+        if name.endswith(".pc"):
+            with open(pkgconfig_dir + name, "r+", encoding="utf-8") as pc:
+                lines = pc.read().split("\n")
+                for i, line in enumerate(lines):
+                    if line.startswith("Libs"):
+                        lines[i] = " ".join(flag for flag in line.split(" ") if flag not in ["-lpthread", "-lc++", "-lstdc++"])
+                pc.seek(0)
+                pc.truncate()
+                pc.write("\n".join(lines))
+
 ## BUILD SOFTWARES #############################################################
 
 for TARGET in TARGETS:
@@ -968,6 +988,8 @@ for TARGET in TARGETS:
         subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_libjxl + "/build")
 
         write_libjxl_cmake_package(env_prefix_dir, VERSION_libjxl)
+
+    android_pkgconfig_cleanup(OS_TARGET, env_prefix_dir + "lib/pkgconfig/")
 
     #### DEPLOY ####
 

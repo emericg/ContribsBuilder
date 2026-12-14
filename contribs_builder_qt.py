@@ -500,38 +500,39 @@ if "maplibre-plugin-bin" in softwares_selected:
         print("> Downloading " + URL_maplibre_bin + "...")
         urllib.request.urlretrieve(URL_maplibre_bin, src_dir + FILE_maplibre_bin)
 
-## avif-plugin (version: 0.8.6)
-DIR_avif = "avif"
-FILE_libavif = "libavif-v1.1.1.zip"
-FILE_avifplugin = "avifplugin-v0.8.6.zip"
+## image format plugins
+# their codecs (libavif, libheif, libjxl) must be built first by contribs_builder.py, for the same targets, in the same contribs directory (env/<os>_<arch>/usr/)
+softwares_imgplugins = ["avif-plugin", "heic-plugin", "jpegxl-plugin"]
+
+## avif-plugin (custom) (version: 0.10.9)
+VERSION_avifplugin = "master"
+FILE_avifplugin = "qt-avif-image-plugin-" + VERSION_avifplugin + ".tar.gz"
+DIR_avifplugin = "qt-avif-image-plugin-" + VERSION_avifplugin
 
 if "avif-plugin" in softwares_selected:
-    if not os.path.exists(src_dir + FILE_libavif):
-        print("> Downloading " + FILE_libavif + "...")
-        urllib.request.urlretrieve("https://github.com/AOMediaCodec/libavif/archive/refs/tags/v1.1.1.zip", src_dir + FILE_libavif)
-        urllib.request.urlretrieve("https://github.com/novomesk/qt-avif-image-plugin/archive/refs/tags/v0.8.6.zip", src_dir + FILE_avifplugin)
+    if not os.path.exists(src_dir + FILE_avifplugin):
+        print("> Downloading " + FILE_avifplugin + "...")
+        urllib.request.urlretrieve("https://github.com/emericg/qt-avif-image-plugin/archive/" + VERSION_avifplugin + ".tar.gz", src_dir + FILE_avifplugin)
 
-## heic-plugin (version: 0.4.3)
-DIR_heif = "heif"
-FILE_libheif = "libheif-v1.19.5.zip"
-FILE_heicplugin = "heicplugin-v0.4.3.zip"
+## heic-plugin (custom) (version: 0.7.4)
+VERSION_heicplugin = "main"
+FILE_heicplugin = "qt-heic-image-plugin-" + VERSION_heicplugin + ".tar.gz"
+DIR_heicplugin = "qt-heic-image-plugin-" + VERSION_heicplugin
 
 if "heic-plugin" in softwares_selected:
-    if not os.path.exists(src_dir + FILE_libheif):
-        print("> Downloading " + FILE_libheif + "...")
-        urllib.request.urlretrieve("https://github.com/strukturag/libheif/archive/refs/tags/v1.19.5.zip", src_dir + FILE_libheif)
-        urllib.request.urlretrieve("https://github.com/novomesk/qt-heic-image-plugin/archive/refs/tags/v0.4.3.zip", src_dir + FILE_heicplugin)
+    if not os.path.exists(src_dir + FILE_heicplugin):
+        print("> Downloading " + FILE_heicplugin + "...")
+        urllib.request.urlretrieve("https://github.com/emericg/qt-heic-image-plugin/archive/" + VERSION_heicplugin + ".tar.gz", src_dir + FILE_heicplugin)
 
-## jpegxl-plugin (version: 0.6.5)
-DIR_jpegxl = "jpegxl"
-FILE_libjxl = "libjxl-v0.11.1.zip"
-FILE_jpegxlplugin = "jpegxlplugin-v0.6.5.zip"
+## jpegxl-plugin (custom) (version: 0.9.2)
+VERSION_jpegxlplugin = "main"
+FILE_jpegxlplugin = "qt-jpegxl-image-plugin-" + VERSION_jpegxlplugin + ".tar.gz"
+DIR_jpegxlplugin = "qt-jpegxl-image-plugin-" + VERSION_jpegxlplugin
 
 if "jpegxl-plugin" in softwares_selected:
-    if not os.path.exists(src_dir + FILE_libjxl):
-        print("> Downloading " + FILE_libjxl + "...")
-        urllib.request.urlretrieve("https://github.com/libjxl/libjxl/archive/refs/tags/v0.11.1.zip", src_dir + FILE_libjxl)
-        urllib.request.urlretrieve("https://github.com/novomesk/qt-jpegxl-image-plugin/archive/refs/tags/v0.6.5.zip", src_dir + FILE_jpegxlplugin)
+    if not os.path.exists(src_dir + FILE_jpegxlplugin):
+        print("> Downloading " + FILE_jpegxlplugin + "...")
+        urllib.request.urlretrieve("https://github.com/emericg/qt-jpegxl-image-plugin/archive/" + VERSION_jpegxlplugin + ".tar.gz", src_dir + FILE_jpegxlplugin)
 
 ## BUILD SOFTWARES #############################################################
 
@@ -727,22 +728,57 @@ for TARGET in TARGETS:
             shutil.copytree(build_dir + DIR_maplibre_bin, pathToQtInstall, symlinks=True, dirs_exist_ok=True)
             shutil.rmtree(build_dir + DIR_maplibre_bin)
 
+    ## image format plugins
+    if set(softwares_imgplugins) & set(softwares_selected):
+        # The plugins link the static codecs built by contribs_builder.py (QT_IMAGEPLUGIN_DEPS=CONTRIBS: never the host ones),
+        # and install into plugins/imageformats/, with the same relative runpath as the Qt image format plugins
+        codecs_prefix_dir = contribs_dir + "/env/" + OS_TARGET + "_" + ARCH_TARGET + "/usr/"
+        imgplugin_args = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DQT_IMAGEPLUGIN_DEPS=CONTRIBS",
+                          "-DQT_IMAGEPLUGIN_CONTRIBS_DIR=" + contribs_dir.replace("\\", "/"), "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir]
+        if OS_TARGET == "linux":
+            imgplugin_args.append("-DCMAKE_INSTALL_RPATH=$ORIGIN/../../lib")
+        if OS_TARGET == "macOS":
+            imgplugin_args.append("-DCMAKE_INSTALL_RPATH=@loader_path/../../lib")
+        if OS_TARGET == "android":
+            # the NDK toolchain only searches its sysroot: add the codecs install prefix
+            imgplugin_args.append("-DCMAKE_FIND_ROOT_PATH=" + codecs_prefix_dir)
+
     ## avif-plugin
-    #if "avif-plugin" in softwares_selected:
-    #    if not os.path.isdir(build_dir + DIR_libavif):
-    #        zipAVIF = zipfile.ZipFile(src_dir + FILE_libavif)
-    #        zipAVIF.extractall(build_dir)
-    #    os.makedirs(build_dir + DIR_avif + "/build", exist_ok=True)
+    if "avif-plugin" in softwares_selected:
+        if not os.path.isdir(build_dir + DIR_avifplugin):
+            tarfile.open(src_dir + FILE_avifplugin).extractall(build_dir)
+        os.makedirs(build_dir + DIR_avifplugin + "/build", exist_ok=True)
+
+        print("> Building avif-plugin")
+        subprocess.check_call(CMAKE_qt_cmd + [".."] + imgplugin_args, cwd=build_dir + DIR_avifplugin + "/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS)], cwd=build_dir + DIR_avifplugin + "/build")
+        subprocess.check_call(["cmake", "--install", "."] + INSTALL_STRIP, cwd=build_dir + DIR_avifplugin + "/build")
 
     ## heic-plugin
-    #if "heic-plugin" in softwares_selected:
-    #    os.makedirs(build_dir + DIR_heif + "/build", exist_ok=True)
+    if "heic-plugin" in softwares_selected:
+        if not os.path.isdir(build_dir + DIR_heicplugin):
+            tarfile.open(src_dir + FILE_heicplugin).extractall(build_dir)
+        os.makedirs(build_dir + DIR_heicplugin + "/build", exist_ok=True)
+
+        print("> Building heic-plugin")
+        subprocess.check_call(CMAKE_qt_cmd + [".."] + imgplugin_args, cwd=build_dir + DIR_heicplugin + "/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS)], cwd=build_dir + DIR_heicplugin + "/build")
+        subprocess.check_call(["cmake", "--install", "."] + INSTALL_STRIP, cwd=build_dir + DIR_heicplugin + "/build")
 
     ## jpegxl-plugin
-    #if "jpegxl-plugin" in softwares_selected:
-    #    os.makedirs(build_dir + DIR_jpegxl + "/build", exist_ok=True)
+    if "jpegxl-plugin" in softwares_selected:
+        if not os.path.isdir(build_dir + DIR_jpegxlplugin):
+            tarfile.open(src_dir + FILE_jpegxlplugin).extractall(build_dir)
+        os.makedirs(build_dir + DIR_jpegxlplugin + "/build", exist_ok=True)
 
-    #### INSTALL INTO Qt & DEPLOY ####
+        print("> Building jpegxl-plugin")
+        subprocess.check_call(CMAKE_qt_cmd + [".."] + imgplugin_args, cwd=build_dir + DIR_jpegxlplugin + "/build")
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS)], cwd=build_dir + DIR_jpegxlplugin + "/build")
+        subprocess.check_call(["cmake", "--install", "."] + INSTALL_STRIP, cwd=build_dir + DIR_jpegxlplugin + "/build")
+
+    #### INSTALL & DEPLOY ####
+
+    deploy_debug_symbols(OS_TARGET, env_prefix_dir, build_dir)
 
     if install:
         print("> Installing " + env_prefix_dir + " > to directory > " + qt6_dir)

@@ -48,6 +48,8 @@ jobs:
       builder_args: ${{ steps.bundle.outputs.builder_args }}
       softwares: ${{ steps.bundle.outputs.softwares }}
       qt_version: ${{ steps.bundle.outputs.qt_version }}
+      codecs: ${{ steps.bundle.outputs.codecs }}
+      codecs_args: ${{ steps.bundle.outputs.codecs_args }}
     steps:
       # Resolve builder, softwares & Qt version from the bundle
       - name: Resolve bundle
@@ -71,11 +73,28 @@ jobs:
                builder="contribs_builder.py"
                builder_args="--deploy"
              fi
+             codecs=""
+             codecs_args=""
+             if [ "$builder" = "contribs_builder_qt.py" ]; then
+               for software in ${softwares//,/ }; do
+                 case "$software" in
+                   avif-plugin) codecs="$codecs,libavif" ;;
+                   heic-plugin) codecs="$codecs,libheif" ;;
+                   jpegxl-plugin) codecs="$codecs,libjxl" ;;
+                 esac
+               done
+               codecs="${codecs#,}"
+             fi
              echo "name=$name" >> $GITHUB_OUTPUT
              echo "builder=$builder" >> $GITHUB_OUTPUT
              echo "builder_args=$builder_args" >> $GITHUB_OUTPUT
              echo "softwares=$softwares" >> $GITHUB_OUTPUT
              echo "qt_version=$qt_version" >> $GITHUB_OUTPUT
+             echo "codecs=$codecs" >> $GITHUB_OUTPUT
+             echo "codecs_args=$codecs_args" >> $GITHUB_OUTPUT
+             if [ -n "$codecs" ]; then
+               echo "> bundle '$name' codecs: contribs_builder.py $codecs_args --softwares $codecs"
+             fi
              echo "> bundle '$name': $builder $builder_args --softwares $softwares"
 
   ## GNU/Linux build ###########################################################
@@ -95,6 +114,8 @@ jobs:
       BUILDER_ARGS: ${{ needs.bundle.outputs.builder_args }}
       SOFTWARES: ${{ needs.bundle.outputs.softwares }}
       QT_VERSION: ${{ needs.bundle.outputs.qt_version }}
+      CODECS: ${{ needs.bundle.outputs.codecs }}
+      CODECS_ARGS: ${{ needs.bundle.outputs.codecs_args }}
     steps:
       # Checkout repository
       - name: Checkout repository
@@ -130,6 +151,13 @@ jobs:
              cmake --version
              ninja --version
 
+      # Build the Qt image format plugins codecs
+      - name: Build codecs
+        if: ${{ env.CODECS != '' }}
+        run: |
+             mkdir -p contribs && cd contribs
+             python ../contribs_builder.py $CODECS_ARGS --targets "$TARGET" --softwares "$CODECS"
+
       # Build contribs
       - name: Build contribs
         run: |
@@ -157,6 +185,8 @@ jobs:
       BUILDER_ARGS: ${{ needs.bundle.outputs.builder_args }}
       SOFTWARES: ${{ needs.bundle.outputs.softwares }}
       QT_VERSION: ${{ needs.bundle.outputs.qt_version }}
+      CODECS: ${{ needs.bundle.outputs.codecs }}
+      CODECS_ARGS: ${{ needs.bundle.outputs.codecs_args }}
     steps:
       # Checkout repository
       - name: Checkout repository
@@ -187,6 +217,13 @@ jobs:
              python --version
              cmake --version
              ninja --version
+
+      # Build the Qt image format plugins codecs
+      - name: Build codecs
+        if: ${{ env.CODECS != '' }}
+        run: |
+             mkdir -p contribs && cd contribs
+             python ../contribs_builder.py $CODECS_ARGS --targets "$TARGET" --softwares "$CODECS"
 
       # Build contribs
       - name: Build contribs
@@ -221,6 +258,8 @@ jobs:
       BUILDER_ARGS: ${{ needs.bundle.outputs.builder_args }}
       SOFTWARES: ${{ needs.bundle.outputs.softwares }}
       QT_VERSION: ${{ needs.bundle.outputs.qt_version }}
+      CODECS: ${{ needs.bundle.outputs.codecs }}
+      CODECS_ARGS: ${{ needs.bundle.outputs.codecs_args }}
     steps:
       # Checkout repository
       - name: Checkout repository
@@ -260,6 +299,15 @@ jobs:
              cmake --version
              ninja --version
 
+      # Build the Qt image format plugins codecs (from cmd, so the git bash 'link' doesn't shadow the MSVC linker)
+      - name: Build codecs
+        if: ${{ env.CODECS != '' }}
+        shell: cmd
+        run: |
+             if not exist contribs mkdir contribs
+             cd contribs
+             python ..\contribs_builder.py %CODECS_ARGS% --targets %TARGET% --softwares %CODECS%
+
       # Build contribs (from cmd, so the git bash 'link' doesn't shadow the MSVC linker)
       - name: Build contribs
         shell: cmd
@@ -294,6 +342,8 @@ jobs:
       BUILDER_ARGS: ${{ needs.bundle.outputs.builder_args }}
       SOFTWARES: ${{ needs.bundle.outputs.softwares }}
       QT_VERSION: ${{ needs.bundle.outputs.qt_version }}
+      CODECS: ${{ needs.bundle.outputs.codecs }}
+      CODECS_ARGS: ${{ needs.bundle.outputs.codecs_args }}
     steps:
       # Checkout repository
       - name: Checkout repository
@@ -327,6 +377,13 @@ jobs:
              python --version
              cmake --version
              ninja --version
+
+      # Build the Qt image format plugins codecs
+      - name: Build codecs
+        if: ${{ env.CODECS != '' }}
+        run: |
+             mkdir -p contribs && cd contribs
+             python ../contribs_builder.py $CODECS_ARGS --targets "$TARGET" --softwares "$CODECS"
 
       # Build contribs
       - name: Build contribs
@@ -363,6 +420,8 @@ jobs:
       BUILDER_ARGS: ${{ needs.bundle.outputs.builder_args }}
       SOFTWARES: ${{ needs.bundle.outputs.softwares }}
       QT_VERSION: ${{ needs.bundle.outputs.qt_version }}
+      CODECS: ${{ needs.bundle.outputs.codecs }}
+      CODECS_ARGS: ${{ needs.bundle.outputs.codecs_args }}
     steps:
       # Checkout repository
       - name: Checkout repository
@@ -420,6 +479,13 @@ jobs:
              python --version
              cmake --version
              ninja --version
+
+      # Build the Qt image format plugins codecs
+      - name: Build codecs
+        if: ${{ env.CODECS != '' }}
+        run: |
+             mkdir -p contribs && cd contribs
+             python ../contribs_builder.py $CODECS_ARGS --targets "$TARGET" --softwares "$CODECS"
 
       # Build contribs
       - name: Build contribs
