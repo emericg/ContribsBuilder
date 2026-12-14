@@ -276,6 +276,7 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.msvc_arch }}
+          toolset: '14.44'
 
       # Install NASM (libaom x86 assembly)
       - name: Install NASM

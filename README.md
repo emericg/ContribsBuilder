@@ -30,6 +30,7 @@ Standalone build scripts for third party "contribs", usable alone or together:
 - Linux / Ubuntu 22.04 / GCC 10
 - macOS 16 / Xcode 26 / llvm
 - Windows server 2022 / MSVC 2022
+- Windows 11 arm64 / MSVC 2026 (toolset 14.44 forced, to use MSVC 2022)
 
 
 ## Content

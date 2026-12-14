@@ -68,7 +68,8 @@ print(str(softwares))
 ## Windows:
 # python3 (https://www.python.org/downloads/)
 # cmake (https://cmake.org/download/)
-# MSVC (2022+)
+# ninja (https://ninja-build.org/, also installed by Visual Studio's C++ CMake tools)
+# MSVC (2022+): run the script from its developer environment for the target architecture (Developer Command Prompt, or vcvarsall.bat x64|arm64)
 
 ## HOST ########################################################################
 
