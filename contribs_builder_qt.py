@@ -41,7 +41,7 @@ targets = ['linux', 'linux_x86_64', 'linux_arm64',
            'ios', 'ios_simulator']
 
 softwares = ['qtmqtt', 'qtconnectivity',
-             'maplibre-plugin', 'maplibre-plugin-bin',
+             'maplibre-plugin',
              'avif-plugin', 'heic-plugin', 'jpegxl-plugin']
 
 print("> targets available:")
@@ -477,29 +477,6 @@ if "maplibre-plugin" in softwares_selected:
         print("> Updating " + NAME_maplibre + "...")
         subprocess.check_call(["git", "-c", "core.longpaths=true", "submodule", "update", "--init", "--recursive"], cwd=src_dir + DIR_maplibre)
 
-## maplibre-native-qt (version: BINARY)
-DIR_maplibre_bin = ""
-FILE_maplibre_bin = ""
-MaplibreVersion = "3.0.0"
-MaplibreQtVersion = "6.7.3"
-URL_maplibre_bin = "https://emeric.io/CI/maplibre/"
-#URL_maplibre_bin = "https://github.com/maplibre/maplibre-native-qt/releases/download/v" + MaplibreVersion + "/"
-
-if "maplibre-plugin-bin" in softwares_selected:
-    if "linux" in targets_selected: FILE_maplibre_bin ="maplibre-native-qt_v" + MaplibreVersion + "_Qt" + MaplibreQtVersion + "_Linux.tar.bz2"
-    if "macos" in targets_selected: FILE_maplibre_bin = "maplibre-native-qt_v" + MaplibreVersion + "_Qt" + MaplibreQtVersion + "_macOS.tar.bz2"
-    if "msvc2022" in targets_selected: FILE_maplibre_bin = "maplibre-native-qt_v" + MaplibreVersion + "_Qt" + MaplibreQtVersion + "_Windows.tar.bz2"
-
-    if "android" in targets_selected: FILE_maplibre_bin = "maplibre-native-qt_v" + MaplibreVersion + "_Qt" + MaplibreQtVersion + "_Android.tar.bz2"
-    if "ios" in targets_selected: FILE_maplibre_bin = "maplibre-native-qt_v" + MaplibreVersion + "_Qt" + MaplibreQtVersion + "_iOS.tar.bz2"
-
-    URL_maplibre_bin = URL_maplibre_bin + FILE_maplibre_bin
-    DIR_maplibre_bin = FILE_maplibre_bin[:-8] # remove ".tar.bz2" extension
-
-    if not os.path.exists(src_dir + FILE_maplibre_bin):
-        print("> Downloading " + URL_maplibre_bin + "...")
-        urllib.request.urlretrieve(URL_maplibre_bin, src_dir + FILE_maplibre_bin)
-
 ## image format plugins
 # their codecs (libavif, libheif, libjxl) must be built first by contribs_builder.py, for the same targets, in the same contribs directory (env/<os>_<arch>/usr/)
 softwares_imgplugins = ["avif-plugin", "heic-plugin", "jpegxl-plugin"]
@@ -708,25 +685,6 @@ for TARGET in TARGETS:
         subprocess.check_call(CMAKE_qt_cmd + [src_dir + DIR_maplibre, "-GNinja", "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, maplibre_backend, "-DMLN_QT_WITH_WIDGETS=OFF", "-DMLN_QT_WITH_INTERNAL_ICU=ON", "-DCMAKE_INSTALL_PREFIX=" + pathToQtInstall], cwd=build_dir + DIR_maplibre + "/build")
         subprocess.check_call(["ninja", "-j" + str(JOBS)], cwd=build_dir + DIR_maplibre + "/build")
         subprocess.check_call(["cmake", "--install", ".", "--prefix", env_prefix_dir] + INSTALL_STRIP, cwd=build_dir + DIR_maplibre + "/build")
-
-    ## maplibre-native-qt (install)
-    if "maplibre-plugin-bin" in softwares_selected:
-
-        pathToQtInstall = env_prefix_dir
-        #pathToQtInstall = build_dir + DIR_maplibre_bin + "/install" # test
-
-        if not os.path.isdir(build_dir + DIR_maplibre_bin):
-            print("> Extracting maplibre-plugin-bin > to directory > " + build_dir)
-            tarMLQt = tarfile.open(src_dir + FILE_maplibre_bin)
-            tarMLQt.extractall(build_dir)
-
-        if os.path.isdir(build_dir + DIR_maplibre_bin):
-            #if "linux" in targets_selected: # lib64 dir hack
-            #    shutil.copytree(build_dir + DIR_maplibre_bin + "/lib64", build_dir + DIR_maplibre_bin + "/lib")
-
-            print("> Installing maplibre-plugin-bin > to directory > " + pathToQtInstall)
-            shutil.copytree(build_dir + DIR_maplibre_bin, pathToQtInstall, symlinks=True, dirs_exist_ok=True)
-            shutil.rmtree(build_dir + DIR_maplibre_bin)
 
     ## image format plugins
     if set(softwares_imgplugins) & set(softwares_selected):
