@@ -709,6 +709,45 @@ def android_pkgconfig_cleanup(os_target, pkgconfig_dir):
                 pc.truncate()
                 pc.write("\n".join(lines))
 
+def cmake_build_codec(name, source_dir, configure_cmd, env, prefix_dir, build_dir, archs, arch_args=lambda arch: []):
+    """
+    @brief Configure, build and install a CMake image codec, once per architecture for multi-architecture Apple targets.
+    @param name: the codec name, for the logs and its staging directories.
+    @param source_dir: path of the codec source directory.
+    @param configure_cmd: the CMake configure command, with its generator and arguments, without the source directory.
+    @param env: the configure environment.
+    @param prefix_dir: path of the install prefix.
+    @param build_dir: path of the target build directory, holding the staging directories.
+    @param archs: the architectures built separately, or an empty list to build the target's architectures at once.
+    @param arch_args: a function giving the configure arguments of an architecture (None when built at once).
+    Some codecs pick their SIMD code once, at configure time (libaom, libde265): a build can't hold several architectures.
+    Each architecture is installed into its own staging directory (DESTDIR, same install prefix), then merged into the prefix:
+    everything from the first architecture, the static libraries combined with lipo.
+    """
+    for arch in archs or [None]:
+        codec_build_dir = source_dir + ("/build-" + arch if arch else "/build")
+        os.makedirs(codec_build_dir, exist_ok=True)
+
+        print("> Building " + name + (" (" + arch + ")" if arch else ""))
+        arch_cmd = configure_cmd + (["-DCMAKE_OSX_ARCHITECTURES=" + arch] if arch else []) + arch_args(arch) + [".."]
+        subprocess.check_call(arch_cmd, cwd=codec_build_dir, env=env)
+        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=codec_build_dir)
+
+        install_env = None
+        if arch:
+            staging_dir = build_dir + name + "-staging-" + arch
+            shutil.rmtree(staging_dir, ignore_errors=True)
+            install_env = dict(os.environ, DESTDIR=staging_dir)
+        subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=codec_build_dir, env=install_env)
+
+    if archs:
+        staging_dirs = [build_dir + name + "-staging-" + arch + prefix_dir for arch in archs]
+        print("> Merging " + name + " architectures " + str(archs) + " > to directory > " + prefix_dir)
+        shutil.copytree(staging_dirs[0], prefix_dir, symlinks=True, dirs_exist_ok=True)
+        for lib_file in glob.glob(staging_dirs[0] + "lib/*.a"):
+            lib_name = os.path.basename(lib_file)
+            subprocess.check_call(["lipo", "-create"] + [d + "lib/" + lib_name for d in staging_dirs] + ["-output", prefix_dir + "lib/" + lib_name])
+
 ## BUILD SOFTWARES #############################################################
 
 for TARGET in TARGETS:
@@ -923,19 +962,32 @@ for TARGET in TARGETS:
         codecs_env["PKG_CONFIG_LIBDIR"] = env_prefix_dir + "lib/pkgconfig"
         codecs_env["PKG_CONFIG_PATH"] = ""
 
+        # multi-architecture Apple targets get one build per architecture, merged with lipo
+        codecs_archs = {("macOS", "unified"): ["x86_64", "arm64"], ("iOS", "simulator"): ["arm64", "x86_64"]}.get((OS_TARGET, ARCH_TARGET), [])
+
     ## libavif
     if "libavif" in softwares_selected:
         if not os.path.isdir(build_dir + DIR_libavif):
             tarfile.open(src_dir + FILE_libavif).extractall(build_dir)
-        os.makedirs(build_dir + DIR_libavif + "/build", exist_ok=True)
+
+        def libavif_arch_args(arch):
+            """
+            @brief Get the libaom target CPU of an Apple architecture (libaom detects the host CPU otherwise).
+            @param arch: the architecture being built, None for the target's one.
+            @note No x86 assembly for the iOS simulator: NASM isn't supported by the Xcode generator.
+            """
+            if OS_TARGET not in ["macOS", "iOS"]:
+                return []
+            arch = arch or ARCH_TARGET
+            if OS_TARGET == "iOS" and arch == "x86_64":
+                return ["-DAOM_TARGET_CPU=generic"]
+            return ["-DAOM_TARGET_CPU=" + arch]
 
         # libaom (AV1 decoder and encoder) is fetched by libavif (at the version it pins), and merged into libavif.a.
         # libavif only installs its CMake package for static builds in vcpkg mode (VCPKG_TARGET_TRIPLET set)
-        print("> Building libavif")
-        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + ["-DAVIF_CODEC_AOM=LOCAL", "-DAVIF_LIBYUV=OFF", "-DAVIF_LIBSHARPYUV=OFF",
-                              "-DAVIF_ZLIBPNG=OFF", "-DAVIF_JPEG=OFF", "-DAVIF_BUILD_APPS=OFF", "-DAVIF_BUILD_TESTS=OFF", "-DVCPKG_TARGET_TRIPLET=static", ".."], cwd=build_dir + DIR_libavif + "/build", env=codecs_env)
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_libavif + "/build")
-        subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_libavif + "/build")
+        cmake_build_codec("libavif", build_dir + DIR_libavif, CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + ["-DAVIF_CODEC_AOM=LOCAL", "-DAVIF_LIBYUV=OFF", "-DAVIF_LIBSHARPYUV=OFF",
+                          "-DAVIF_ZLIBPNG=OFF", "-DAVIF_JPEG=OFF", "-DAVIF_BUILD_APPS=OFF", "-DAVIF_BUILD_TESTS=OFF", "-DVCPKG_TARGET_TRIPLET=static"],
+                          codecs_env, env_prefix_dir, build_dir, codecs_archs, libavif_arch_args)
 
         fix_libavif_pkgconfig(env_prefix_dir)
 
@@ -945,23 +997,16 @@ for TARGET in TARGETS:
             tarfile.open(src_dir + FILE_libde265).extractall(build_dir)
         if not os.path.isdir(build_dir + DIR_libheif):
             tarfile.open(src_dir + FILE_libheif).extractall(build_dir)
-        os.makedirs(build_dir + DIR_libde265 + "/build", exist_ok=True)
-        os.makedirs(build_dir + DIR_libheif + "/build", exist_ok=True)
-
-        print("> Building libde265")
-        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + ["-DENABLE_DECODER=OFF", "-DENABLE_ENCODER=OFF", "-DENABLE_SDL=OFF", ".."], cwd=build_dir + DIR_libde265 + "/build", env=codecs_env)
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_libde265 + "/build")
-        subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_libde265 + "/build")
+        cmake_build_codec("libde265", build_dir + DIR_libde265, CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + ["-DENABLE_DECODER=OFF", "-DENABLE_ENCODER=OFF", "-DENABLE_SDL=OFF"],
+                          codecs_env, env_prefix_dir, build_dir, codecs_archs)
 
         # HEVC decoding only (libde265): every other codec is explicitly disabled, so none gets picked from the host
-        print("> Building libheif")
-        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + ["-DENABLE_PLUGIN_LOADING=OFF", "-DWITH_LIBDE265=ON",
-                              "-DWITH_X265=OFF", "-DWITH_X264=OFF", "-DWITH_OpenH264_DECODER=OFF", "-DWITH_AOM_DECODER=OFF", "-DWITH_AOM_ENCODER=OFF",
-                              "-DWITH_DAV1D=OFF", "-DWITH_RAV1E=OFF", "-DWITH_SvtEnc=OFF", "-DWITH_JPEG_DECODER=OFF", "-DWITH_JPEG_ENCODER=OFF",
-                              "-DWITH_OpenJPEG_DECODER=OFF", "-DWITH_OpenJPEG_ENCODER=OFF", "-DWITH_FFMPEG_DECODER=OFF", "-DWITH_LIBSHARPYUV=OFF",
-                              "-DWITH_EXAMPLES=OFF", "-DWITH_GDK_PIXBUF=OFF", "-DBUILD_TESTING=OFF", "-DBUILD_DOCUMENTATION=OFF", ".."], cwd=build_dir + DIR_libheif + "/build", env=codecs_env)
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_libheif + "/build")
-        subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_libheif + "/build")
+        cmake_build_codec("libheif", build_dir + DIR_libheif, CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + ["-DENABLE_PLUGIN_LOADING=OFF", "-DWITH_LIBDE265=ON",
+                          "-DWITH_X265=OFF", "-DWITH_X264=OFF", "-DWITH_OpenH264_DECODER=OFF", "-DWITH_AOM_DECODER=OFF", "-DWITH_AOM_ENCODER=OFF",
+                          "-DWITH_DAV1D=OFF", "-DWITH_RAV1E=OFF", "-DWITH_SvtEnc=OFF", "-DWITH_JPEG_DECODER=OFF", "-DWITH_JPEG_ENCODER=OFF",
+                          "-DWITH_OpenJPEG_DECODER=OFF", "-DWITH_OpenJPEG_ENCODER=OFF", "-DWITH_FFMPEG_DECODER=OFF", "-DWITH_LIBSHARPYUV=OFF",
+                          "-DWITH_EXAMPLES=OFF", "-DWITH_GDK_PIXBUF=OFF", "-DBUILD_TESTING=OFF", "-DBUILD_DOCUMENTATION=OFF"],
+                          codecs_env, env_prefix_dir, build_dir, codecs_archs)
 
         fix_libheif_cmake_package(env_prefix_dir)
 
@@ -975,20 +1020,16 @@ for TARGET in TARGETS:
                 tarfile.open(src_dir + dep_dir + "-" + dep_commit + ".tar.gz").extractall(third_party_dir)
                 shutil.rmtree(third_party_dir + dep_dir, ignore_errors=True)
                 os.rename(third_party_dir + dep_dir + "-" + dep_commit, third_party_dir + dep_dir)
-        os.makedirs(build_dir + DIR_libjxl + "/build", exist_ok=True)
-
         jxl_args = []
         if OS_TARGET == "iOS":
             # highway always builds its hwy_list_targets tool (never installed ), so we need a bundle identifier, and code signing disabled
             jxl_args = ["-DCMAKE_XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER=io.github.emericg.contribsbuilder.hwy", "-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO"]
 
-        print("> Building libjxl")
-        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + jxl_args + ["-DBUILD_TESTING=OFF", "-DJPEGXL_ENABLE_TOOLS=OFF",
-                              "-DJPEGXL_ENABLE_DOXYGEN=OFF", "-DJPEGXL_ENABLE_MANPAGES=OFF", "-DJPEGXL_ENABLE_BENCHMARK=OFF",
-                              "-DJPEGXL_ENABLE_EXAMPLES=OFF", "-DJPEGXL_ENABLE_JNI=OFF", "-DJPEGXL_ENABLE_SJPEG=OFF", "-DJPEGXL_ENABLE_OPENEXR=OFF",
-                              "-DJPEGXL_ENABLE_SKCMS=ON", "-DJPEGXL_BUNDLE_LIBPNG=OFF", "-DJPEGXL_ENABLE_TCMALLOC=OFF", ".."], cwd=build_dir + DIR_libjxl + "/build", env=codecs_env)
-        subprocess.check_call(["cmake", "--build", ".", "--parallel", str(JOBS), "--config", BUILD_TYPE], cwd=build_dir + DIR_libjxl + "/build")
-        subprocess.check_call(["cmake", "--install", ".", "--config", BUILD_TYPE] + INSTALL_STRIP, cwd=build_dir + DIR_libjxl + "/build")
+        cmake_build_codec("libjxl", build_dir + DIR_libjxl, CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + jxl_args + ["-DBUILD_TESTING=OFF", "-DJPEGXL_ENABLE_TOOLS=OFF",
+                          "-DJPEGXL_ENABLE_DOXYGEN=OFF", "-DJPEGXL_ENABLE_MANPAGES=OFF", "-DJPEGXL_ENABLE_BENCHMARK=OFF",
+                          "-DJPEGXL_ENABLE_EXAMPLES=OFF", "-DJPEGXL_ENABLE_JNI=OFF", "-DJPEGXL_ENABLE_SJPEG=OFF", "-DJPEGXL_ENABLE_OPENEXR=OFF",
+                          "-DJPEGXL_ENABLE_SKCMS=ON", "-DJPEGXL_BUNDLE_LIBPNG=OFF", "-DJPEGXL_ENABLE_TCMALLOC=OFF"],
+                          codecs_env, env_prefix_dir, build_dir, codecs_archs)
 
         write_libjxl_cmake_package(env_prefix_dir, VERSION_libjxl)
 
