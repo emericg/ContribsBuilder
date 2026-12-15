@@ -71,7 +71,10 @@ jobs:
              softwares="${BASH_REMATCH[1]}"
              qt_version="${BASH_REMATCH[3]}"
              name="${softwares//,/-}"
-             if [ -n "$qt_version" ]; then
+             if [[ "$softwares" == ffmpeg_* ]]; then
+               builder="contribs_builder_ffmpeg.py"
+               builder_args="--deploy"
+             elif [ -n "$qt_version" ]; then
                builder="contribs_builder_qt.py"
                builder_args="--deploy --qt-version $qt_version"
                name="${name}_qt${qt_version}"
@@ -145,6 +148,12 @@ jobs:
              sudo apt-get install cmake ninja-build pkgconf libtool automake autoconf autopoint gettext nasm -y;
              sudo apt-get install libgl1-mesa-dev libxkbcommon-x11-dev libx11-xcb-dev libzstd-dev libudev-dev -y;
 
+      # Install FFmpeg dependencies (from package manager)
+      - name: Install FFmpeg dependencies
+        if: ${{ env.BUILDER == 'contribs_builder_ffmpeg.py' }}
+        run: |
+             sudo apt-get install meson zlib1g-dev libbz2-dev liblzma-dev libva-dev libdrm-dev libssl-dev -y;
+
       # Install Qt
       - name: Install Qt
         if: ${{ env.QT_VERSION != '' }}
@@ -213,6 +222,12 @@ jobs:
       - name: Install dependencies (from package manager)
         run: |
              brew install ninja automake autoconf libtool pkg-config gettext nasm
+
+      # Install FFmpeg dependencies (from package manager)
+      - name: Install FFmpeg dependencies
+        if: ${{ env.BUILDER == 'contribs_builder_ffmpeg.py' }}
+        run: |
+             brew install meson
 
       # Install Qt
       - name: Install Qt
@@ -294,6 +309,22 @@ jobs:
         if: ${{ matrix.msvc_arch == 'x64' }}
         uses: ilammy/setup-nasm@v1
 
+      # Install MSYS2
+      - name: Install MSYS2
+        id: msys2
+        if: ${{ env.BUILDER == 'contribs_builder_ffmpeg.py' }}
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          install: make diffutils pkgconf perl
+          path-type: inherit
+
+      # Install meson
+      - name: Install meson
+        if: ${{ env.BUILDER == 'contribs_builder_ffmpeg.py' }}
+        run: |
+             pip install meson ninja
+
       # Install Qt
       - name: Install Qt
         if: ${{ env.QT_VERSION != '' }}
@@ -323,6 +354,8 @@ jobs:
       # Build contribs (from cmd, so the git bash 'link' doesn't shadow the MSVC linker)
       - name: Build contribs
         shell: cmd
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
         run: |
              if not exist contribs mkdir contribs
              cd contribs
@@ -371,6 +404,12 @@ jobs:
       - name: Install dependencies (from package manager)
         run: |
              brew install ninja automake autoconf libtool pkg-config gettext nasm
+
+      # Install FFmpeg dependencies (from package manager)
+      - name: Install FFmpeg dependencies
+        if: ${{ env.BUILDER == 'contribs_builder_ffmpeg.py' }}
+        run: |
+             brew install meson
 
       # Install Qt (desktop & iOS)
       - name: Install Qt (desktop & iOS)
@@ -450,6 +489,12 @@ jobs:
         run: |
              sudo apt-get update;
              sudo apt-get install cmake ninja-build pkgconf libtool automake autoconf autopoint gettext nasm -y;
+
+      # Install FFmpeg dependencies (from package manager)
+      - name: Install FFmpeg dependencies
+        if: ${{ env.BUILDER == 'contribs_builder_ffmpeg.py' }}
+        run: |
+             sudo apt-get install meson -y;
 
       # Java environment (already installed in 'ubuntu-24.04')
       #- name: Setup Java environment
