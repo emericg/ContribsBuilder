@@ -1,8 +1,14 @@
-# contribs builders working directories
+# working directories
 src/
 build/
 env/
 deploy/
 
-# python
+# python cache
 __pycache__/
+
+# local launcher scripts
+contribs_builder.sh
+contribs_builder_qt.sh
+contribs_builder_ffmpeg.sh
+contribs_builder_gstreamer.sh

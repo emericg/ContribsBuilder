@@ -2,18 +2,19 @@
 # Workflow configuration
 #-------------------------------------------------------------------------------
 
-# Contribs builder, with workflow_dispatch actions, launched manually from the Actions tab.
+# Contribs builder dispatcher, with workflow_dispatch actions, launched manually from the Actions tab.
 # Builds the selected software bundle for every OS, the results (one archive per target,
 # plus one archive for the whole bundle) are uploaded as artifacts and kept 7 days.
 
-name: "Contribs Builder"
-run-name: "Contribs: ${{ inputs.bundle }}"
+name: "Dispatcher"
+run-name: "Building: ${{ inputs.bundle }}"
 on:
   workflow_dispatch:
     inputs:
       # Bundle format:
       # - 'software,software'               generic builder (contribs_builder.py)
       # - 'software,software (Qt x.y.z)'    Qt builder (contribs_builder_qt.py)
+      # - 'ffmpeg_lgpl' or 'ffmpeg_gpl'     FFmpeg builder (contribs_builder_ffmpeg.py)
       bundle:
         description: "Select software bundle"
         type: choice
@@ -27,6 +28,9 @@ on:
           - "maplibre-plugin (Qt 6.11.3)"
           - "maplibre-plugin (Qt 6.12.1)"
           - "avif-plugin,heic-plugin,jpegxl-plugin (Qt 6.8.3)"
+          - "avif-plugin,heic-plugin,jpegxl-plugin (Qt 6.10.3)"
+          - "avif-plugin,heic-plugin,jpegxl-plugin (Qt 6.11.3)"
+          - "avif-plugin,heic-plugin,jpegxl-plugin (Qt 6.12.1)"
           - "mbedtls"
           - "libusb,libmtp,librtlsdr"
           - "libexif,taglib,minivideo"
@@ -39,7 +43,7 @@ on:
 jobs:
   build:
     name: "Contribs"
-    uses: ./.github/workflows/build.yml
+    uses: ./.github/workflows/builder.yml
     permissions:
       contents: read
     with:

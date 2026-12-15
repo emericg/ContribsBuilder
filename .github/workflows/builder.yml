@@ -2,20 +2,21 @@
 # Workflow configuration
 #-------------------------------------------------------------------------------
 
-# Reusable workflow, called by the 'contribs_builder.yml' manual workflow.
+# Contribs builder reusable workflow, called by the 'dispatcher.yml' manual workflow.
 # Builds a software bundle for every target (one job per OS family, one matrix entry per target),
 # uploads one archive per target, then merges the target archives into a single bundle archive.
 # A failed target doesn't block the others: the bundle archive holds every target that built.
 #
 # Archive paths are relative to the directory they're meant to be extracted into:
-# - generic bundles: '<os>_<arch>/usr/...', extracted into an application 'contribs/env/' directory
+# - generic & FFmpeg bundles: '<os>_<arch>/usr/...', extracted into an application 'contribs/env/' directory
 # - Qt bundles: '<qt version>/<qt kit>/...', extracted into a Qt installation directory
 #
 # Bundle format:
 # - 'software,software'                 generic builder (contribs_builder.py)
 # - 'software,software (Qt x.y.z)'      Qt builder (contribs_builder_qt.py), against that Qt version
+# - 'ffmpeg_lgpl' or 'ffmpeg_gpl'       FFmpeg builder (contribs_builder_ffmpeg.py), with that license
 
-name: "Builder"
+name: "Contribs Builder"
 on:
   workflow_call:
     inputs:
@@ -23,9 +24,13 @@ on:
         description: "Software bundle to build"
         type: string
         required: true
+      debug_symbols:
+        description: "Build with debug symbols, and install the libraries unstripped (archives named '-dbg')"
+        type: boolean
+        default: false
 
 #-------------------------------------------------------------------------------
-# Define build settings
+# Build settings
 #-------------------------------------------------------------------------------
 
 env:
@@ -56,6 +61,7 @@ jobs:
         id: bundle
         env:
           BUNDLE: ${{ inputs.bundle }}
+          DEBUG_SYMBOLS: ${{ inputs.debug_symbols }}
         run: |
              re='^([A-Za-z0-9_,-]+)( \(Qt ([0-9.]+)\))?$'
              if [[ ! "$BUNDLE" =~ $re ]]; then
@@ -84,6 +90,11 @@ jobs:
                  esac
                done
                codecs="${codecs#,}"
+             fi
+             if [ "$DEBUG_SYMBOLS" = "true" ]; then
+               builder_args="$builder_args --debug-symbols"
+               codecs_args="--debug-symbols"
+               name="${name}-dbg"
              fi
              echo "name=$name" >> $GITHUB_OUTPUT
              echo "builder=$builder" >> $GITHUB_OUTPUT
@@ -140,9 +151,9 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
+          modules: ${{ env.QT_MODULES }}
           host: ${{ matrix.qt_host }}
           arch: ${{ matrix.qt_arch }}
-          modules: ${{ env.QT_MODULES }}
 
       # Setup env
       - name: Setup env
@@ -289,9 +300,9 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
+          modules: ${{ env.QT_MODULES }}
           host: ${{ matrix.qt_host }}
           arch: ${{ matrix.qt_arch }}
-          modules: ${{ env.QT_MODULES }}
 
       # Setup env
       - name: Setup env
@@ -367,9 +378,9 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
+          modules: ${{ env.QT_MODULES }}
           host: 'mac'
           target: 'ios'
-          modules: ${{ env.QT_MODULES }}
           extra: '--autodesktop'
 
       # Setup env
@@ -469,10 +480,10 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
+          modules: ${{ env.QT_MODULES }}
           host: 'all_os'
           target: 'android'
           arch: ${{ matrix.qt_arch }}
-          modules: ${{ env.QT_MODULES }}
 
       # Setup env
       - name: Setup env
