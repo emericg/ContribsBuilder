@@ -250,7 +250,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: windows-2022,   target: msvc2022,       qt_host: windows,       qt_arch: win64_msvc2022_64,    msvc_arch: x86_64 }
+          - { runner: windows-2022,   target: msvc2022,       qt_host: windows,       qt_arch: win64_msvc2022_64,    msvc_arch: x64 }
           - { runner: windows-11-arm, target: msvc2022_arm64, qt_host: windows_arm64, qt_arch: win64_msvc2022_arm64, msvc_arch: arm64 }
     env:
       TARGET: ${{ matrix.target }}
@@ -273,14 +273,14 @@ jobs:
 
       # Configure MSVC
       - name: Configure MSVC
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: TheMrMilchmann/setup-msvc-dev@v4
         with:
           arch: ${{ matrix.msvc_arch }}
           toolset: '14.44'
 
-      # Install NASM (libaom x86 assembly)
+      # Install NASM
       - name: Install NASM
-        if: ${{ matrix.msvc_arch == 'x86_64' }}
+        if: ${{ matrix.msvc_arch == 'x64' }}
         uses: ilammy/setup-nasm@v1
 
       # Install Qt

@@ -53,7 +53,7 @@ print(str(softwares))
 ## DEPENDENCIES ################################################################
 # These software dependencies are needed for this script to run!
 
-## Qt module(s) 
+## Qt module(s)
 # qtwebsocket (for qtmqtt)
 
 ## linux:
@@ -247,6 +247,18 @@ def deploy_debug_symbols(os_target, prefix_dir, build_dir):
                     shutil.copy2(pdb_files[name[:-4].lower()], os.path.join(root, name[:-4] + ".pdb"))
                     print("> Debug symbols > " + os.path.join(root, name[:-4] + ".pdb"))
 
+def msvc_check_environment(arch):
+    """
+    @brief Check that the script runs from an MSVC developer environment targeting an architecture.
+    @param arch: the target architecture, as used in TARGETS.
+    @note Windows builds use Ninja, and the compiler of that environment (Developer Command Prompt, vcvarsall.bat <arch>, msvc-dev-cmd on CI). Also sets the MSVC toolset the libraries are built with (ex: vcvarsall.bat arm64 -vcvars_ver=14.44).
+    """
+    msvc_arch = {"x86_64": "x64", "x86": "x86", "arm64": "arm64", "armv8": "arm64", "armv7": "arm"}[arch]
+    env_arch = os.getenv("VSCMD_ARG_TGT_ARCH", "")
+    if env_arch.lower() != msvc_arch:
+        print("ERROR: Windows builds must run from an MSVC developer environment targeting " + msvc_arch + " (current: " + (env_arch or "none") + "), ex: vcvarsall.bat " + msvc_arch)
+        sys.exit(1)
+
 ## SETTINGS ####################################################################
 
 contribs_dir = os.getcwd()
@@ -279,7 +291,6 @@ MACOS_DEPLOYMENT_TARGET = "12.0"
 IOS_DEPLOYMENT_TARGET = "16.0"
 
 MSYS2_ROOT = os.getenv('MSYS2_ROOT') or 'C:/msys64'
-MSVC_GEN_VER = ""
 
 JOBS = CPU_COUNT
 
@@ -376,16 +387,12 @@ if len(targets_selected):
     if "macos_arm64" in targets_selected: TARGETS.append(["macOS", "arm64", "macos"])
 
     if "msvc2022" in targets_selected:
-        MSVC_GEN_VER = "Visual Studio 17 2022"
         TARGETS.append(["windows", "x86_64", "msvc2022_64"])
     if "msvc2022_arm64" in targets_selected:
-        MSVC_GEN_VER = "Visual Studio 17 2022"
         TARGETS.append(["windows", "arm64", "msvc2022_arm64"])
     if "msvc2026" in targets_selected:
-        MSVC_GEN_VER = "Visual Studio 18 2026"
         TARGETS.append(["windows", "x86_64", "msvc2026_64"])
     if "msvc2026_arm64" in targets_selected:
-        MSVC_GEN_VER = "Visual Studio 18 2026"
         TARGETS.append(["windows", "arm64", "msvc2026_arm64"])
 
     if "android_armv8" in targets_selected: TARGETS.append(["android", "armv8", "android_arm64_v8a"])
@@ -413,10 +420,8 @@ if len(TARGETS) == 0:
 
     if OS_HOST == "Windows":
         if "18.0" in os.getenv('VisualStudioVersion', ''):
-            MSVC_GEN_VER = "Visual Studio 18 2026"
             TARGETS.append(["windows", "x86_64", "msvc2026_64"])
         else:
-            MSVC_GEN_VER = "Visual Studio 17 2022" # DEFAULT
             TARGETS.append(["windows", "x86_64", "msvc2022_64"])
 
     if ANDROID_NDK_ROOT: # Android cross compilation
@@ -612,16 +617,8 @@ for TARGET in TARGETS:
             else: # ARCH_TARGET == "arm64":
                 CMAKE_cmd += ["-DCMAKE_OSX_SYSROOT=iphoneos", "-DCMAKE_OSX_ARCHITECTURES=arm64"]
 
-    if OS_HOST == "Windows":
-        CMAKE_gen = MSVC_GEN_VER
-        if ARCH_TARGET == "armv7":
-            CMAKE_cmd = ["cmake", "-A", "ARM"]
-        elif ARCH_TARGET == "armv8" or ARCH_TARGET == "arm64":
-            CMAKE_cmd = ["cmake", "-A", "ARM64"]
-        elif ARCH_TARGET == "x86":
-            CMAKE_cmd = ["cmake", "-A", "Win32"]
-        else: # ARCH_TARGET == "x86_64":
-            CMAKE_cmd = ["cmake", "-A", "x64"]
+    if OS_HOST == "Windows" and OS_TARGET == "windows":
+        msvc_check_environment(ARCH_TARGET)
 
     if OS_TARGET == "android":
         if ARCH_TARGET == "x86":
