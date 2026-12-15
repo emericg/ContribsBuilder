@@ -303,9 +303,7 @@ DEBUG_SYMBOLS = False
 
 ## ARGUMENTS ###################################################################
 
-parser = argparse.ArgumentParser(prog='contribs_builder.py',
-                                 description='',
-                                 formatter_class=argparse.RawTextHelpFormatter)
+parser = argparse.ArgumentParser(prog='contribs_builder.py', description='', formatter_class=argparse.RawTextHelpFormatter)
 
 parser.add_argument('-c', '--clean', help="clean everything and exit (downloaded files and all temporary directories)", action='store_true')
 parser.add_argument('-r', '--rebuild', help="rebuild the contribs even if already built", action='store_true')

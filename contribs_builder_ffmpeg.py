@@ -299,9 +299,7 @@ FFMPEG_BUILD_SUFFIX = ""
 
 ## ARGUMENTS ###################################################################
 
-parser = argparse.ArgumentParser(prog='contribs_builder_ffmpeg.py',
-                                 description='',
-                                 formatter_class=argparse.RawTextHelpFormatter)
+parser = argparse.ArgumentParser(prog='contribs_builder_ffmpeg.py', description='', formatter_class=argparse.RawTextHelpFormatter)
 
 parser.add_argument('-c', '--clean', help="clean everything and exit (downloaded files and all temporary directories)", action='store_true')
 parser.add_argument('-r', '--rebuild', help="rebuild the contribs even if already built", action='store_true')
@@ -488,7 +486,7 @@ if any(TARGET[0] == "windows" and TARGET[1] == "arm64" for TARGET in TARGETS):
 
 ## DOWNLOAD SOFTWARES ##########################################################
 
-## FFmpeg (version: 8.1.4)
+## FFmpeg
 VERSION_ffmpeg = "8.1.4"
 FILE_ffmpeg = "ffmpeg-" + VERSION_ffmpeg + ".tar.xz"
 DIR_ffmpeg = "ffmpeg-" + VERSION_ffmpeg
@@ -505,7 +503,7 @@ if ffmpeg_selected:
         print("> Downloading " + FILE_ffmpeg + "...")
         urllib.request.urlretrieve("https://ffmpeg.org/releases/" + FILE_ffmpeg, src_dir + FILE_ffmpeg)
 
-## dav1d (version: 1.5.5)
+## dav1d
 # AV1 software decoder, built as a static library linked into FFmpeg
 VERSION_dav1d = "1.5.5"
 FILE_dav1d = "dav1d-" + VERSION_dav1d + ".tar.xz"
@@ -516,7 +514,7 @@ if ffmpeg_selected:
         print("> Downloading " + FILE_dav1d + "...")
         urllib.request.urlretrieve("https://downloads.videolan.org/pub/videolan/dav1d/" + VERSION_dav1d + "/" + FILE_dav1d, src_dir + FILE_dav1d)
 
-## zlib (version: 1.4)
+## zlib
 # Windows only (the other platforms have a system zlib), built as a static library linked into FFmpeg
 VERSION_zlib = "1.4"
 FILE_zlib = "zlib-" + VERSION_zlib + ".tar.xz"
@@ -564,8 +562,7 @@ def meson_cross_file(cross_file, os_target, arch, arch_target):
         sdk = "iphoneos" if arch_target == "arm64" else "iphonesimulator"
         sdk_path = subprocess.check_output(["xcrun", "--sdk", sdk, "--show-sdk-path"]).decode().strip()
         binaries = {"c": ["xcrun", "--sdk", sdk, "clang", "-arch", arch], "ar": ["ar"], "strip": ["strip"]}
-        c_args = ["-isysroot", sdk_path,
-                  ("-miphoneos-version-min=" if sdk == "iphoneos" else "-mios-simulator-version-min=") + IOS_DEPLOYMENT_TARGET]
+        c_args = ["-isysroot", sdk_path, ("-miphoneos-version-min=" if sdk == "iphoneos" else "-mios-simulator-version-min=") + IOS_DEPLOYMENT_TARGET]
     meson_list = lambda values: "[" + ", ".join("'" + v + "'" for v in values) + "]"
     with open(cross_file, "w", encoding="utf-8") as f:
         f.write("[binaries]\n")
@@ -663,11 +660,10 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
     @param build_dir: path of the target build directory, holding the extracted sources.
     @param deps_dir: path of the private install prefix.
     @note dav1d is built everywhere, zlib only on Windows (the other platforms have a system zlib).
-    @note On Android, KDAB's OpenSSL (libssl_3.so, libcrypto_3.so, the build Qt applications ship) gets a pkg-config file:
-          FFmpeg's configure only knows the -lssl -lcrypto names otherwise.
-    @note The libraries end up inside the FFmpeg shared libraries, the private prefix isn't deployed
-          (except dav1d on iOS, where FFmpeg is static too).
-    @note On Windows, the static libraries also get the names FFmpeg's MSVC toolchain links ('-lz' > z.lib).
+    @note On Android, KDAB's OpenSSL (libssl_3.so, libcrypto_3.so, the build Qt applications ship) gets a pkg-config file: FFmpeg's configure only knows the -lssl -lcrypto names otherwise.
+    @note The libraries end up inside the FFmpeg shared libraries, the private prefix isn't deployed (except dav1d on iOS, where FFmpeg is static too).
+    @note On Windows, the static libraries also get the names FFmpeg's MSVC toolchain links ('-ldav1d' > dav1d.lib, and the special case '-lz' > zlib.lib).
+    @note On Windows, the libraries use the dynamic CRT (/MD, the meson and CMake release default), like FFmpeg and Qt.
     """
     deps_prefix = deps_dir.replace("\\", "/")
 
@@ -698,8 +694,7 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
             native_file = build_dir + "meson-native-" + arch + ".txt"
             with open(native_file, "w", encoding="utf-8") as f:
                 f.write("[binaries]\n")
-                f.write("gas-preprocessor.pl = ['" + (MSYS2_ROOT + "/usr/bin/perl.exe").replace("\\", "/") + "', '"
-                        + FILE_gaspp.replace("\\", "/") + "']\n")
+                f.write("gas-preprocessor.pl = ['" + (MSYS2_ROOT + "/usr/bin/perl.exe").replace("\\", "/") + "', '" + FILE_gaspp.replace("\\", "/") + "']\n")
             dav1d_args += ["--native-file", native_file]
         subprocess.check_call(["meson", "setup", dav1d_build_dir, build_dir + DIR_dav1d] + dav1d_args)
         subprocess.check_call(["meson", "compile", "-C", dav1d_build_dir, "-j", str(JOBS)])
@@ -707,7 +702,7 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
         if os_target == "windows" and os.path.exists(deps_dir + "lib/libdav1d.a"):
             shutil.copy2(deps_dir + "lib/libdav1d.a", deps_dir + "lib/dav1d.lib")
 
-    if os_target == "windows" and not os.path.exists(deps_dir + "lib/z.lib"):
+    if os_target == "windows" and not os.path.exists(deps_dir + "lib/zlib.lib"):
         print("> Building zlib (" + arch + ")")
         zlib_build_dir = build_dir + "zlib-build-" + arch + "/"
         subprocess.check_call(["cmake", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE,
@@ -719,7 +714,7 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
         if not zlib_static:
             print("ERROR: zlib static library not found in " + deps_dir + "lib/")
             sys.exit(1)
-        shutil.copy2(zlib_static[0], deps_dir + "lib/z.lib")
+        shutil.copy2(zlib_static[0], deps_dir + "lib/zlib.lib")
 
 for TARGET in TARGETS:
 
@@ -764,8 +759,7 @@ for TARGET in TARGETS:
 
         # Every external library is explicitly selected below, so nothing gets picked up from the host
         ffmpeg_common_args = ["--prefix=" + (msys2_path(env_prefix_dir) if OS_TARGET == "windows" else env_prefix_dir),
-                              "--disable-autodetect", "--disable-programs", "--disable-doc", "--enable-pic",
-                              "--enable-libdav1d"]
+                              "--disable-autodetect", "--disable-programs", "--disable-doc", "--enable-pic", "--enable-libdav1d"]
         # FFmpeg compiles with debug symbols and strips its installed shared libraries by default
         ffmpeg_common_args.append("--disable-stripping" if DEBUG_SYMBOLS else "--disable-debug")
         if FFMPEG_LICENSE == "gpl":
@@ -826,7 +820,7 @@ for TARGET in TARGETS:
                                 "--extra-cflags=" + ffmpeg_flags, "--extra-ldflags=" + ffmpeg_flags + " -Wl,-rpath,@loader_path",
                                 "--install-name-dir=@rpath",
                                 "--enable-videotoolbox", "--enable-audiotoolbox", "--enable-avfoundation", "--enable-coreimage",
-                                "--enable-securetransport", "--enable-zlib", "--enable-bzlib", "--enable-iconv"]
+                                "--enable-securetransport", "--enable-zlib", "--enable-bzlib", "--enable-iconv", "--extra-libs=-liconv"]
 
             elif OS_TARGET == "iOS":
                 ffmpeg_arch = "aarch64" if arch == "arm64" else "x86_64"
@@ -838,15 +832,14 @@ for TARGET in TARGETS:
                                 "--cc=xcrun --sdk " + ffmpeg_sdk + " clang", "--sysroot=" + ffmpeg_sdk_path,
                                 "--extra-cflags=" + ffmpeg_flags, "--extra-ldflags=" + ffmpeg_flags,
                                 "--enable-videotoolbox", "--enable-audiotoolbox", "--enable-securetransport",
-                                "--enable-zlib", "--enable-bzlib", "--enable-iconv"]
+                                "--enable-zlib", "--enable-bzlib", "--enable-iconv", "--extra-libs=-liconv"]
 
             elif OS_TARGET == "windows":
                 ffmpeg_arch = "aarch64" if arch == "arm64" else "x86_64"
                 ffmpeg_deps_prefix = ffmpeg_deps_dir.replace("\\", "/")
                 ffmpeg_args += ["--toolchain=msvc", "--arch=" + ffmpeg_arch,
-                                "--extra-cflags=-I" + ffmpeg_deps_prefix + "include", "--extra-ldflags=-L" + ffmpeg_deps_prefix + "lib",
-                                "--enable-d3d11va", "--enable-d3d12va", "--enable-dxva2", "--enable-mediafoundation", "--enable-schannel",
-                                "--enable-zlib"]
+                                "--extra-cflags=-MD", "--extra-cflags=-I" + ffmpeg_deps_prefix + "include", "--extra-ldflags=-L" + ffmpeg_deps_prefix + "lib",
+                                "--enable-d3d11va", "--enable-d3d12va", "--enable-dxva2", "--enable-mediafoundation", "--enable-schannel", "--enable-zlib"]
 
             # Multi-architecture targets install each architecture into its own staging directory
             ffmpeg_install_args = []
@@ -859,12 +852,12 @@ for TARGET in TARGETS:
                 import shlex
                 ffmpeg_env["MSYS2_PATH_TYPE"] = "inherit"
                 ffmpeg_env["CHERE_INVOKING"] = "1"
-                ffmpeg_cmd = "export PKG_CONFIG_LIBDIR=" + shlex.quote(msys2_path(ffmpeg_pkgconfig_dir)) + " && "
+                ffmpeg_shell_env = "export PKG_CONFIG_LIBDIR=" + shlex.quote(msys2_path(ffmpeg_pkgconfig_dir)) + " && "
                 if arch == "arm64":
                     # armasm64 assembles the GNU style ARM assembly through gas-preprocessor.pl
-                    ffmpeg_cmd += "export PATH=" + shlex.quote(msys2_path(DIR_gaspp)) + ":\"$PATH\" && "
-                ffmpeg_cmd += " ".join([shlex.quote(msys2_path(build_dir + DIR_ffmpeg + "/configure"))] + [shlex.quote(a) for a in ffmpeg_args])
-                ffmpeg_cmd += " && make -j" + str(JOBS) + " && make install"
+                    ffmpeg_shell_env += "export PATH=" + shlex.quote(msys2_path(DIR_gaspp)) + ":\"$PATH\" && "
+                ffmpeg_cmd = ffmpeg_shell_env + " ".join([shlex.quote(msys2_path(build_dir + DIR_ffmpeg + "/configure"))] + [shlex.quote(a) for a in ffmpeg_args])
+                ffmpeg_cmd = ffmpeg_shell_env + "make -j" + str(JOBS) + " && make install"
                 subprocess.check_call([MSYS2_ROOT + "/usr/bin/bash.exe", "-lc", ffmpeg_cmd], cwd=ffmpeg_build_dir, env=ffmpeg_env)
             else:
                 subprocess.check_call([build_dir + DIR_ffmpeg + "/configure"] + ffmpeg_args, cwd=ffmpeg_build_dir, env=ffmpeg_env)

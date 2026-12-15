@@ -91,7 +91,23 @@ Archive paths start at the folder they're meant to be extracted into:
 - generic:  tar -xJf mbedtls_linux_x86_64.tar.xz -C myapp/contribs/env/
 - FFmpeg:   tar -xJf ffmpeg_lgpl_linux_x86_64.tar.xz -C myapp/contribs/env/
 - Qt:       tar -xJf qtmqtt_linux_x86_64_qt6.10.3.tar.xz -C ~/Qt/
-Archives of other targets or bundles merge into the same tree.
+
+### FFmpeg features
+
+| Feature               | Linux              | Windows                 | macOS                   | iOS                  | Android                    |
+|-----------------------|--------------------|-------------------------|-------------------------|----------------------|----------------------------|
+| Libraries             | shared             | shared                  | shared                  | static               | shared                     |
+| Hardware acceleration | VAAPI, libdrm      | D3D11VA, D3D12VA, DXVA2 | VideoToolbox            | VideoToolbox         | MediaCodec, JNI            |
+| System codecs         | —                  | MediaFoundation         | AudioToolbox            | AudioToolbox         | —                          |
+| Capture, filters      | —                  | —                       | AVFoundation, CoreImage | —                    | —                          |
+| TLS (https)           | OpenSSL 3 (system) | Schannel                | SecureTransport         | SecureTransport      | OpenSSL 3 (KDAB, deployed) |
+| dav1d (AV1 decoder)   | static             | static                  | static                  | libdav1d.a, deployed | static                     |
+| zlib                  | system             | static (built)          | system                  | system               | NDK                        |
+| bzip2                 | system             | —                       | system                  | system               | —                          |
+| lzma                  | system             | —                       | —                       | —                    | —                          |
+| iconv                 | system             | —                       | system                  | system               | —                          |
+| Assembly              | yes                | yes (armasm64 on arm64) | yes                     | yes                  | yes, not on x86            |
+| ffmpeg_gpl license    | GPL v3             | GPL v2+                 | GPL v2+                 | GPL v2+              | GPL v3                     |
 
 
 ## License
