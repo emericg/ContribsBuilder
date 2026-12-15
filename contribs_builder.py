@@ -977,8 +977,13 @@ for TARGET in TARGETS:
                 os.rename(third_party_dir + dep_dir + "-" + dep_commit, third_party_dir + dep_dir)
         os.makedirs(build_dir + DIR_libjxl + "/build", exist_ok=True)
 
+        jxl_args = []
+        if OS_TARGET == "iOS":
+            # highway always builds its hwy_list_targets tool (never installed ), so we need a bundle identifier, and code signing disabled
+            jxl_args = ["-DCMAKE_XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER=io.github.emericg.contribsbuilder.hwy", "-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO"]
+
         print("> Building libjxl")
-        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + ["-DBUILD_TESTING=OFF", "-DJPEGXL_ENABLE_TOOLS=OFF",
+        subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + jxl_args + ["-DBUILD_TESTING=OFF", "-DJPEGXL_ENABLE_TOOLS=OFF",
                               "-DJPEGXL_ENABLE_DOXYGEN=OFF", "-DJPEGXL_ENABLE_MANPAGES=OFF", "-DJPEGXL_ENABLE_BENCHMARK=OFF",
                               "-DJPEGXL_ENABLE_EXAMPLES=OFF", "-DJPEGXL_ENABLE_JNI=OFF", "-DJPEGXL_ENABLE_SJPEG=OFF", "-DJPEGXL_ENABLE_OPENEXR=OFF",
                               "-DJPEGXL_ENABLE_SKCMS=ON", "-DJPEGXL_BUNDLE_LIBPNG=OFF", "-DJPEGXL_ENABLE_TCMALLOC=OFF", ".."], cwd=build_dir + DIR_libjxl + "/build", env=codecs_env)
