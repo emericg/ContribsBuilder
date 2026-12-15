@@ -793,8 +793,8 @@ for TARGET in TARGETS:
 
         os.makedirs(build_dir + DIR_mbedtls + "/build", exist_ok=True)
 
-        # mbedTLS has no DLL exports: static library only on Windows
-        mbedtls_shared = "Off" if OS_TARGET == "windows" else "On"
+        # mbedTLS has no DLL exports: static library only on Windows, and on iOS like every other library
+        mbedtls_shared = "Off" if OS_TARGET in ["windows", "iOS"] else "On"
 
         print("> Building mbedTLS")
         subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DUSE_SHARED_MBEDTLS_LIBRARY=" + mbedtls_shared,
