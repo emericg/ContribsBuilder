@@ -47,7 +47,7 @@ Standalone build scripts for third party "contribs", usable alone or together:
 
 ### contribs_builder.py
 
-- mbedtls
+- mbedtls3 or mbedtls4 (one per run, same install prefix)
 - libusb & libmtp & librtlsdr
 - libexif, taglib, minivideo
 - libavif, libheif, libjxl
@@ -59,7 +59,7 @@ Standalone build scripts for third party "contribs", usable alone or together:
 
 ## Usage
 
-> ./contribs_builder.py --targets linux,android_armv8 --softwares mbedtls --deploy
+> ./contribs_builder.py --targets linux,android_armv8 --softwares mbedtls3 --deploy
 
 > ./contribs_builder_qt.py --targets linux --softwares qtmqtt --qt-version 6.10.3 --qt-directory ~/Qt --install
 
@@ -88,7 +88,7 @@ env/qt/<qt version>/<qt kit>/     Qt install prefix (same shape as a Qt installa
 deploy/*.tar.xz                   archives (--deploy)
 
 Archive paths start at the folder they're meant to be extracted into:
-- generic:  tar -xJf mbedtls_linux_x86_64.tar.xz -C myapp/contribs/env/
+- generic:  tar -xJf mbedtls3_linux_x86_64.tar.xz -C myapp/contribs/env/
 - FFmpeg:   tar -xJf ffmpeg_lgpl_linux_x86_64.tar.xz -C myapp/contribs/env/
 - Qt:       tar -xJf qtmqtt_linux_x86_64_qt6.10.3.tar.xz -C ~/Qt/
 

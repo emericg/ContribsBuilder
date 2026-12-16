@@ -340,12 +340,13 @@ if len(sys.argv) > 1:
     if result.debugsymbols:
         DEBUG_SYMBOLS = True
 
+# Empty software selection
+if len(softwares_selected) == 0:
+    softwares_selected = softwares
+
 # Release builds, with debug symbols (libraries installed as built) or without (shared libraries installed stripped)
 BUILD_TYPE = "RelWithDebInfo" if DEBUG_SYMBOLS else "Release"
 INSTALL_STRIP = [] if DEBUG_SYMBOLS else ["--strip"]
-
-if len(softwares_selected) == 0:
-    softwares_selected = softwares
 
 ## CLEAN #######################################################################
 

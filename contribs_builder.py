@@ -40,7 +40,7 @@ targets = ['linux', 'linux_x86_64', 'linux_arm64',
            'android_armv8', 'android_armv7', 'android_x86_64', 'android_x86',
            'ios', 'ios_simulator']
 
-softwares = ['mbedtls',
+softwares = ['mbedtls3', 'mbedtls4',
              'libusb', 'libmtp', 'librtlsdr',
              'libexif', 'taglib', 'minivideo',
              'libavif', 'libheif', 'libjxl']
@@ -345,12 +345,13 @@ if len(sys.argv) > 1:
     if result.debugsymbols:
         DEBUG_SYMBOLS = True
 
+# Empty software selection
+if len(softwares_selected) == 0:
+    softwares_selected = softwares
+
 # Release builds, with debug symbols (libraries installed as built) or without (shared libraries installed stripped)
 BUILD_TYPE = "RelWithDebInfo" if DEBUG_SYMBOLS else "Release"
 INSTALL_STRIP = [] if DEBUG_SYMBOLS else ["--strip"]
-
-if len(softwares_selected) == 0:
-    softwares_selected = softwares
 
 ## CLEAN #######################################################################
 
@@ -450,13 +451,17 @@ print("DEBUG SYMBOLS:\n" + ("yes" if DEBUG_SYMBOLS else "no (shared libraries st
 
 ## DOWNLOAD SOFTWARES ##########################################################
 
+mbedtls_selected = {"mbedtls3", "mbedtls4"} & set(softwares_selected)
+
 ## mbedTLS
 NAME_mbedtls = "mbedTLS"
-VERSION_mbedtls = "3.6.8"
+VERSION_mbedtls3 = "3.6.8"
+VERSION_mbedtls4 = "4.3.0"
+VERSION_mbedtls = VERSION_mbedtls4 if "mbedtls4" in mbedtls_selected else VERSION_mbedtls3
 FILE_mbedtls = "mbedtls-" + VERSION_mbedtls + ".tar.bz2"
 DIR_mbedtls = "mbedtls-" + VERSION_mbedtls
 
-if "mbedtls" in softwares_selected:
+if mbedtls_selected:
     if not os.path.exists(src_dir + FILE_mbedtls):
         print("> Downloading " + FILE_mbedtls + "...")
         urllib.request.urlretrieve("https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-" + VERSION_mbedtls + "/" + FILE_mbedtls, src_dir + FILE_mbedtls)
@@ -823,17 +828,18 @@ for TARGET in TARGETS:
     #### EXTRACT, BUILD & INSTALL ####
 
     ## mbedTLS
-    if "mbedtls" in softwares_selected:
+    if mbedtls_selected:
         if not os.path.isdir(build_dir + DIR_mbedtls):
             zipMBTLS = tarfile.open(src_dir + FILE_mbedtls)
             zipMBTLS.extractall(build_dir)
 
         os.makedirs(build_dir + DIR_mbedtls + "/build", exist_ok=True)
 
-        # mbedTLS has no DLL exports: static library only on Windows, and on iOS like every other library
+        # mbedTLS has no DLL exports: static library only on Windows, and on iOS like every other library.
+        # mbedTLS 4 builds its TF-PSA-Crypto library (libtfpsacrypto) with the same options
         mbedtls_shared = "Off" if OS_TARGET in ["windows", "iOS"] else "On"
 
-        print("> Building mbedTLS")
+        print("> Building mbedTLS " + VERSION_mbedtls)
         subprocess.check_call(CMAKE_cmd + ["-G", CMAKE_gen, "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DUSE_SHARED_MBEDTLS_LIBRARY=" + mbedtls_shared,
                                            "-DMBEDTLS_FATAL_WARNINGS=Off", "-DUNSAFE_BUILD=Off", "-DENABLE_TESTING=Off", "-DENABLE_PROGRAMS=Off",
                                            "-DCMAKE_INSTALL_PREFIX=" + env_prefix_dir, ".."], cwd=build_dir + DIR_mbedtls + "/build")
