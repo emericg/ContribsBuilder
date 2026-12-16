@@ -1018,15 +1018,9 @@ for TARGET in TARGETS:
                 tarfile.open(src_dir + dep_dir + "-" + dep_commit + ".tar.gz").extractall(third_party_dir)
                 shutil.rmtree(third_party_dir + dep_dir, ignore_errors=True)
                 os.rename(third_party_dir + dep_dir + "-" + dep_commit, third_party_dir + dep_dir)
-        jxl_args = []
-        if OS_TARGET == "iOS":
-            # highway always builds its hwy_list_targets tool (never installed ), so we need a bundle identifier, and code signing disabled
-            jxl_args = ["-DCMAKE_XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER=io.github.emericg.contribsbuilder.hwy", "-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO"]
-
-        cmake_build_codec("libjxl", build_dir + DIR_libjxl, CMAKE_cmd + ["-G", CMAKE_gen] + codecs_args + jxl_args + ["-DBUILD_TESTING=OFF", "-DJPEGXL_ENABLE_TOOLS=OFF",
-                          "-DJPEGXL_ENABLE_DOXYGEN=OFF", "-DJPEGXL_ENABLE_MANPAGES=OFF", "-DJPEGXL_ENABLE_BENCHMARK=OFF",
-                          "-DJPEGXL_ENABLE_EXAMPLES=OFF", "-DJPEGXL_ENABLE_JNI=OFF", "-DJPEGXL_ENABLE_SJPEG=OFF", "-DJPEGXL_ENABLE_OPENEXR=OFF",
-                          "-DJPEGXL_ENABLE_SKCMS=ON", "-DJPEGXL_BUNDLE_LIBPNG=OFF", "-DJPEGXL_ENABLE_TCMALLOC=OFF"],
+        cmake_build_codec("libjxl", build_dir + DIR_libjxl, CMAKE_cmd + ["-G", "Ninja"] + codecs_args + ["-DBUILD_TESTING=OFF", "-DJPEGXL_ENABLE_TOOLS=OFF",
+                          "-DJPEGXL_ENABLE_DOXYGEN=OFF", "-DJPEGXL_ENABLE_MANPAGES=OFF", "-DJPEGXL_ENABLE_BENCHMARK=OFF", "-DJPEGXL_ENABLE_EXAMPLES=OFF",
+                          "-DJPEGXL_ENABLE_JNI=OFF", "-DJPEGXL_ENABLE_SJPEG=OFF", "-DJPEGXL_ENABLE_OPENEXR=OFF", "-DJPEGXL_ENABLE_SKCMS=ON", "-DJPEGXL_BUNDLE_LIBPNG=OFF", "-DJPEGXL_ENABLE_TCMALLOC=OFF"],
                           codecs_env, env_prefix_dir, build_dir, codecs_archs)
 
         write_libjxl_cmake_package(env_prefix_dir, VERSION_libjxl)
