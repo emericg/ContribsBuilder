@@ -763,6 +763,7 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
     @note x265 is 8-bit only. It has no assembly on Android (except x86_64), iOS arm64 and Windows arm64:
           its ARM assembly is built by custom commands, without the target flags of these cross builds (or with GNU flags for MSVC).
     @note x265 is C++: FFmpeg links its C++ runtime (libstdc++ on Linux, libc++ on Apple platforms, libc++_shared on Android).
+    @note On Windows, x265 reads the registry: its pkg-config file gets advapi32, which x265 leaves out (MinGW links it by default).
     @note On Android, KDAB's OpenSSL (libssl_3.so, libcrypto_3.so, the build Qt applications ship) gets a pkg-config file: FFmpeg's configure only knows the -lssl -lcrypto names otherwise.
     @note The libraries end up inside the FFmpeg shared libraries, the private prefix isn't deployed (except its static libraries on iOS, where FFmpeg is static too).
     @note On Windows, the static libraries also get the names FFmpeg's MSVC toolchain links ('-ldav1d' > dav1d.lib, and the special case '-lz' > zlib.lib).
@@ -899,14 +900,18 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
             cmake_build("x265", build_dir + DIR_x265 + "/source", x265_args)
             if os_target == "windows":
                 shutil.copy2(deps_dir + "lib/x265-static.lib", deps_dir + "lib/x265.lib")
-            if os_target == "android":
+            if os_target in ["android", "windows"]:
                 x265_pc = deps_dir + "lib/pkgconfig/x265.pc"
                 with open(x265_pc, "r+", encoding="utf-8") as pc:
                     lines = pc.read().split("\n")
                     for i, line in enumerate(lines):
                         if line.startswith("Libs.private:"):
-                            flags = [flag for flag in line.split()[1:] if not re.search(r"c\+\+|stdc|gcc|unwind", flag)]
-                            lines[i] = " ".join(["Libs.private:", "-lc++_shared"] + flags)
+                            flags = line.split()[1:]
+                            if os_target == "android":
+                                flags = ["-lc++_shared"] + [flag for flag in flags if not re.search(r"c\+\+|stdc|gcc|unwind", flag)]
+                            else:
+                                flags.append("-ladvapi32")
+                            lines[i] = " ".join(["Libs.private:"] + flags)
                     pc.seek(0)
                     pc.truncate()
                     pc.write("\n".join(lines))
