@@ -344,20 +344,6 @@ if len(sys.argv) > 1:
     if result.buildsuffix:
         FFMPEG_BUILD_SUFFIX = result.buildsuffix
 
-targets_unknown = [t for t in targets_selected if t not in targets]
-if targets_unknown:
-    print("ERROR: unknown target(s) " + str(targets_unknown) + ", available targets: " + str(targets))
-    sys.exit(1)
-
-softwares_unknown = [s for s in softwares_selected if s not in softwares]
-if softwares_unknown:
-    print("ERROR: unknown software(s) " + str(softwares_unknown) + ", available softwares: " + str(softwares))
-    sys.exit(1)
-
-if {"msvc2022", "msvc2022_arm64"} & set(targets_selected) and {"msvc2026", "msvc2026_arm64"} & set(targets_selected):
-    print("ERROR: msvc2022 and msvc2026 targets can't be built in the same run (one MSVC developer environment per run, shared build and env directories)")
-    sys.exit(1)
-
 # Release builds, with debug symbols (libraries installed as built) or without (shared libraries installed stripped)
 BUILD_TYPE = "RelWithDebInfo" if DEBUG_SYMBOLS else "Release"
 INSTALL_STRIP = [] if DEBUG_SYMBOLS else ["--strip"]
@@ -752,6 +738,7 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
     @note On Windows, the static libraries also get the names FFmpeg's MSVC toolchain links ('-ldav1d' > dav1d.lib, and the special case '-lz' > zlib.lib).
     @note On Windows, the libraries use the dynamic CRT (/MD, the meson and CMake release default), like FFmpeg and Qt.
     @note SVT-AV1's link time optimization is disabled: the static library would hold compiler specific bitcode.
+    @note On Android, the CMake builds get the NDK tools on PATH: SVT-AV1 replaces the archiver with a bare 'llvm-ar'.
     """
     deps_prefix = deps_dir.replace("\\", "/")
     static_lib = lambda name: deps_dir + "lib/" + (name + ".lib" if os_target == "windows" else "lib" + name + ".a")
@@ -761,11 +748,15 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
         dep_build_dir = build_dir + name + "-build-" + arch + "/"
         if os.path.isdir(dep_build_dir):
             shutil.rmtree(dep_build_dir)
+        cmake_env = os.environ.copy()
+        if os_target == "android":
+            ndk_bin = os.path.dirname(autotools_env(os_target, arch, ANDROID_NDK_ROOT, ANDROID_API_LEVEL)[0]["CC"])
+            cmake_env["PATH"] = ndk_bin + os.pathsep + cmake_env.get("PATH", "")
         subprocess.check_call(["cmake", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DCMAKE_INSTALL_PREFIX=" + deps_prefix,
                                "-DCMAKE_INSTALL_LIBDIR=lib", "-DBUILD_SHARED_LIBS=OFF", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"]
-                              + cmake_cross_args(os_target, arch, arch_target) + args + ["-S", source_dir, "-B", dep_build_dir])
-        subprocess.check_call(["cmake", "--build", dep_build_dir, "--config", BUILD_TYPE, "--parallel", str(JOBS)])
-        subprocess.check_call(["cmake", "--install", dep_build_dir, "--config", BUILD_TYPE])
+                              + cmake_cross_args(os_target, arch, arch_target) + args + ["-S", source_dir, "-B", dep_build_dir], env=cmake_env)
+        subprocess.check_call(["cmake", "--build", dep_build_dir, "--config", BUILD_TYPE, "--parallel", str(JOBS)], env=cmake_env)
+        subprocess.check_call(["cmake", "--install", dep_build_dir, "--config", BUILD_TYPE], env=cmake_env)
 
     if os_target == "android":
         ssl_include_dir, ssl_lib_dir = android_openssl_dirs(arch)
