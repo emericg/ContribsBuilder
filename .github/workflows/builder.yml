@@ -14,7 +14,7 @@
 # Bundle format:
 # - 'software,software'                 generic builder (contribs_builder.py)
 # - 'software,software (Qt x.y.z)'      Qt builder (contribs_builder_qt.py), against that Qt version
-# - 'ffmpeg_lgpl' or 'ffmpeg_gpl'       FFmpeg builder (contribs_builder_ffmpeg.py), with that license
+# - 'ffmpeg<major>_lgpl|gpl'           FFmpeg builder (contribs_builder_ffmpeg.py), that major version and license
 
 name: "Contribs Builder"
 on:
@@ -71,7 +71,7 @@ jobs:
              softwares="${BASH_REMATCH[1]}"
              qt_version="${BASH_REMATCH[3]}"
              name="${softwares//,/-}"
-             if [[ "$softwares" == ffmpeg_* ]]; then
+             if [[ "$softwares" == ffmpeg* ]]; then
                builder="contribs_builder_ffmpeg.py"
                builder_args="--deploy"
              elif [ -n "$qt_version" ]; then

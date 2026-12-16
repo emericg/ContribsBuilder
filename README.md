@@ -54,7 +54,7 @@ Standalone build scripts for third party "contribs", usable alone or together:
 
 ### contribs_builder_ffmpeg.py
 
-- ffmpeg_lgpl or ffmpeg_gpl (one per run, same install prefix)
+- ffmpeg8_lgpl, ffmpeg8_gpl, ffmpeg9_lgpl or ffmpeg9_gpl (one per run, same install prefix)
 
 
 ## Usage
@@ -63,7 +63,7 @@ Standalone build scripts for third party "contribs", usable alone or together:
 
 > ./contribs_builder_qt.py --targets linux --softwares qtmqtt --qt-version 6.10.3 --qt-directory ~/Qt --install
 
-> ./contribs_builder_ffmpeg.py --targets linux,android_armv8 --softwares ffmpeg_lgpl --deploy
+> ./contribs_builder_ffmpeg.py --targets linux,android_armv8 --softwares ffmpeg9_lgpl --deploy
 
 --targets       comma separated (default: auto-selected from the host)
 --softwares     comma separated
@@ -89,7 +89,7 @@ deploy/*.tar.xz                   archives (--deploy)
 
 Archive paths start at the folder they're meant to be extracted into:
 - generic:  tar -xJf mbedtls3_linux_x86_64.tar.xz -C myapp/contribs/env/
-- FFmpeg:   tar -xJf ffmpeg_lgpl_linux_x86_64.tar.xz -C myapp/contribs/env/
+- FFmpeg:   tar -xJf ffmpeg9_lgpl_linux_x86_64.tar.xz -C myapp/contribs/env/
 - Qt:       tar -xJf qtmqtt_linux_x86_64_qt6.10.3.tar.xz -C ~/Qt/
 
 ### FFmpeg features
@@ -106,14 +106,14 @@ Archive paths start at the folder they're meant to be extracted into:
 | SVT-AV1 (AV1 encoder) | static             | static, x86_64 only     | static                  | static, deployed     | static, armv8 & x86_64     |
 | Opus (audio encoder)  | static             | static                  | static                  | static, deployed     | static                     |
 | libvpx (VP8/VP9)      | static             | static                  | static                  | static, deployed     | static                     |
-| x264 (ffmpeg_gpl)     | static             | static                  | static                  | static, deployed     | static                     |
-| x265 (ffmpeg_gpl)     | static, 8+10-bit   | static, 8+10-bit        | static, 8+10-bit        | 8+10-bit, deployed   | static, 8+10-bit (64-bit)  |
+| x264 (gpl bundles)    | static             | static                  | static                  | static, deployed     | static                     |
+| x265 (gpl bundles)    | static, 8+10-bit   | static, 8+10-bit        | static, 8+10-bit        | 8+10-bit, deployed   | static, 8+10-bit (64-bit)  |
 | zlib                  | system             | static (built)          | system                  | system               | NDK                        |
 | bzip2                 | system             | —                       | system                  | system               | —                          |
 | lzma                  | system             | —                       | —                       | —                    | —                          |
 | iconv                 | system             | —                       | system                  | system               | —                          |
 | Assembly              | yes                | yes (armasm64 on arm64) | yes                     | yes                  | yes, not on x86            |
-| ffmpeg_gpl license    | GPL v3             | GPL v2+                 | GPL v2+                 | GPL v2+              | GPL v3                     |
+| gpl bundles license   | GPL v3             | GPL v2+                 | GPL v2+                 | GPL v2+              | GPL v3                     |
 
 
 ## License

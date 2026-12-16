@@ -40,7 +40,7 @@ targets = ['linux', 'linux_x86_64', 'linux_arm64',
            'android_armv8', 'android_armv7', 'android_x86_64', 'android_x86',
            'ios', 'ios_simulator']
 
-softwares = ['ffmpeg_lgpl', 'ffmpeg_gpl']
+softwares = ['ffmpeg8_lgpl', 'ffmpeg8_gpl', 'ffmpeg9_lgpl', 'ffmpeg9_gpl']
 
 print("> targets available:")
 print(str(targets))
@@ -345,12 +345,13 @@ if len(sys.argv) > 1:
     if result.buildsuffix:
         FFMPEG_BUILD_SUFFIX = result.buildsuffix
 
+# Empty software selection
+if len(softwares_selected) == 0:
+    softwares_selected = softwares
+
 # Release builds, with debug symbols (libraries installed as built) or without (shared libraries installed stripped)
 BUILD_TYPE = "RelWithDebInfo" if DEBUG_SYMBOLS else "Release"
 INSTALL_STRIP = [] if DEBUG_SYMBOLS else ["--strip"]
-
-if len(softwares_selected) == 0:
-    softwares_selected = softwares
 
 ## CLEAN #######################################################################
 
@@ -474,24 +475,25 @@ if any(TARGET[0] == "windows" and TARGET[1] == "arm64" for TARGET in TARGETS):
 ## DOWNLOAD SOFTWARES ##########################################################
 
 ## FFmpeg
-VERSION_ffmpeg = "8.1.4"
-FILE_ffmpeg = "ffmpeg-" + VERSION_ffmpeg + ".tar.xz"
-DIR_ffmpeg = "ffmpeg-" + VERSION_ffmpeg
+# ffmpeg<major>_<license>: every bundle installs into the same prefix, only one per run.
+VERSIONS_ffmpeg = {"8": "8.1.4", "9": "9.1"}
 
-# ffmpeg_lgpl or ffmpeg_gpl: both variants install into the same prefix, only one per run
 ffmpeg_selected = [s for s in softwares if s in softwares_selected]
 if len(ffmpeg_selected) > 1:
     print("ERROR: " + " and ".join(ffmpeg_selected) + " can't be built in the same run (same install prefix), select one with --softwares")
     sys.exit(1)
-FFMPEG_LICENSE = "gpl" if "ffmpeg_gpl" in ffmpeg_selected else "lgpl"
+FFMPEG_MAJOR, FFMPEG_LICENSE = ffmpeg_selected[0][len("ffmpeg"):].split("_") if ffmpeg_selected else ("9", "lgpl")
+
+VERSION_ffmpeg = VERSIONS_ffmpeg[FFMPEG_MAJOR]
+FILE_ffmpeg = "ffmpeg-" + VERSION_ffmpeg + ".tar.xz"
+DIR_ffmpeg = "ffmpeg-" + VERSION_ffmpeg
 
 if ffmpeg_selected:
     if not os.path.exists(src_dir + FILE_ffmpeg):
         print("> Downloading " + FILE_ffmpeg + "...")
         urllib.request.urlretrieve("https://ffmpeg.org/releases/" + FILE_ffmpeg, src_dir + FILE_ffmpeg)
 
-## dav1d
-# AV1 software decoder, built as a static library linked into FFmpeg
+## dav1d AV1 software decoder (static build)
 VERSION_dav1d = "1.5.5"
 FILE_dav1d = "dav1d-" + VERSION_dav1d + ".tar.xz"
 DIR_dav1d = "dav1d-" + VERSION_dav1d
@@ -551,7 +553,7 @@ if ffmpeg_selected:
         print("> Downloading " + FILE_libvpx + "...")
         urllib.request.urlretrieve("https://github.com/webmproject/libvpx/archive/refs/tags/v" + VERSION_libvpx + ".tar.gz", src_dir + FILE_libvpx)
 
-# NVIDIA NVENC/NVDEC/CUDA headers (Linux and Windows)
+## NVIDIA NVENC/NVDEC/CUDA headers (Linux and Windows)
 # 12.1 needs NVIDIA drivers 530.41.03+ (Linux) or 531.61+ (Windows)
 VERSION_ffnvcodec = "12.1.14.1"
 FILE_ffnvcodec = "nv-codec-headers-n" + VERSION_ffnvcodec + ".tar.gz"
@@ -562,7 +564,7 @@ if ffmpeg_selected and any(TARGET[0] in ["linux", "windows"] for TARGET in TARGE
         print("> Downloading " + FILE_ffnvcodec + "...")
         urllib.request.urlretrieve("https://github.com/FFmpeg/nv-codec-headers/archive/refs/tags/n" + VERSION_ffnvcodec + ".tar.gz", src_dir + FILE_ffnvcodec)
 
-# AMD AMF headers (Windows)
+## AMD AMF headers (Windows)
 VERSION_amf = "1.5.3"
 FILE_amf = "AMF-headers-v" + VERSION_amf + ".tar.gz"
 DIR_amf = "amf-headers-v" + VERSION_amf
@@ -717,13 +719,13 @@ def ffmpeg_check_dependencies(os_target, arch_target, prefix_dir):
 
     if os_target == "linux":
         # glibc, and the system libraries FFmpeg is configured with (OpenSSL: the 3.x ABI of the oldest supported distribution),
-        # plus the GCC C++ runtime of x265 (ffmpeg_gpl), and the glibc vector math its -ffast-math code calls (libmvec)
+        # plus the GCC C++ runtime of x265 (gpl bundles), and the glibc vector math its -ffast-math code calls (libmvec)
         system_libs = ["libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1", "libz.so.1", "libbz2.so.1.0",
                        "liblzma.so.5", "libva.so.2", "libva-drm.so.2", "libdrm.so.2", "libssl.so.3", "libcrypto.so.3",
                        "libstdc++.so.6", "libgcc_s.so.1", "libmvec.so.1"]
         is_system = lambda dep: dep in system_libs or dep.startswith("ld-linux")
     elif os_target == "android":
-        # plus the C++ runtime of x265 (ffmpeg_gpl), the one Qt applications ship
+        # plus the C++ runtime of x265 (gpl bundles), the one Qt applications ship
         system_libs = ["libc.so", "libm.so", "libdl.so", "liblog.so", "libz.so", "libandroid.so", "libmediandk.so", "libcamera2ndk.so",
                        "libc++_shared.so"]
         is_system = lambda dep: dep in system_libs
@@ -776,7 +778,7 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
     @note dav1d and Opus are built everywhere, zlib only on Windows (the other platforms have a system zlib).
     @note SVT-AV1 is only built for 64-bit architectures (Android armv7 and x86 have no AV1 encoder), and not for Windows arm64 (its GNU style ARM assembly doesn't build with MSVC).
     @note libvpx is built everywhere, with its own configure (Visual Studio projects built by msbuild on Windows, x86_64 assembly through yasm). The Android x86 and iOS simulator builds have no SIMD code (generic target).
-    @note x264 and x265 are GPL: only built for ffmpeg_gpl.
+    @note x264 and x265 are GPL: only built for the gpl bundles.
     @note libvpx encodes VP9 in 8, 10 and 12-bit.
     @note x265 encodes in 8 and 10-bit (Main and Main10): a Main10 library is built and merged into libx265, except on Android armv7 and x86 (8-bit only, x265 only supports high bit depths on 64-bit architectures).
     @note x265 has no assembly on Android (except x86_64), iOS arm64 and Windows arm64: its ARM assembly is built by custom commands, without the target flags of these cross builds (or with GNU flags for MSVC).
@@ -1110,7 +1112,7 @@ for TARGET in TARGETS:
             ffmpeg_common_args += ["--enable-shared", "--disable-static"]
 
         for arch in ffmpeg_archs:
-            ffmpeg_build_dir = build_dir + "ffmpeg-build-" + arch + "/"
+            ffmpeg_build_dir = build_dir + DIR_ffmpeg + "-build-" + arch + "/"
             os.makedirs(ffmpeg_build_dir, exist_ok=True)
             ffmpeg_env = os.environ.copy()
             ffmpeg_args = list(ffmpeg_common_args)
@@ -1180,9 +1182,9 @@ for TARGET in TARGETS:
             # Multi-architecture targets install each architecture into its own staging directory
             ffmpeg_install_args = []
             if len(ffmpeg_archs) > 1:
-                ffmpeg_install_args = ["DESTDIR=" + build_dir + "ffmpeg-staging-" + arch]
+                ffmpeg_install_args = ["DESTDIR=" + build_dir + DIR_ffmpeg + "-staging-" + arch]
 
-            print("> Building FFmpeg (" + FFMPEG_LICENSE + ", " + arch + ")")
+            print("> Building FFmpeg " + VERSION_ffmpeg + " (" + FFMPEG_LICENSE + ", " + arch + ")")
             if OS_TARGET == "windows":
                 # configure and make run from an MSYS2 shell, keeping the MSVC environment (PATH, INCLUDE, LIB)
                 import shlex
@@ -1202,7 +1204,7 @@ for TARGET in TARGETS:
 
         # Merge the architectures: headers and pkg-config files from the first one, libraries combined with lipo
         if len(ffmpeg_archs) > 1:
-            staging_dirs = [build_dir + "ffmpeg-staging-" + arch + env_prefix_dir for arch in ffmpeg_archs]
+            staging_dirs = [build_dir + DIR_ffmpeg + "-staging-" + arch + env_prefix_dir for arch in ffmpeg_archs]
             print("> Merging FFmpeg architectures " + str(ffmpeg_archs) + " > to directory > " + env_prefix_dir)
             shutil.copytree(staging_dirs[0], env_prefix_dir, symlinks=True, dirs_exist_ok=True)
             for lib_file in glob.glob(staging_dirs[0] + "lib/*"):
@@ -1216,7 +1218,7 @@ for TARGET in TARGETS:
             for dep_lib in glob.glob(build_dir + "ffmpeg-deps-" + ffmpeg_archs[0] + "/lib/*.a"):
                 dep_name = os.path.basename(dep_lib)
                 if dep_name in ["libx264.a", "libx265.a"] and FFMPEG_LICENSE != "gpl":
-                    continue # left by an ffmpeg_gpl build of the same build directory
+                    continue # left by a gpl build of the same build directory
                 dep_libs = [build_dir + "ffmpeg-deps-" + arch + "/lib/" + dep_name for arch in ffmpeg_archs]
                 subprocess.check_call(["lipo", "-create"] + dep_libs + ["-output", env_prefix_dir + "lib/" + dep_name])
 

@@ -14,7 +14,7 @@ on:
       # Bundle format:
       # - 'software,software'               generic builder (contribs_builder.py)
       # - 'software,software (Qt x.y.z)'    Qt builder (contribs_builder_qt.py)
-      # - 'ffmpeg_lgpl' or 'ffmpeg_gpl'     FFmpeg builder (contribs_builder_ffmpeg.py)
+      # - 'ffmpeg<major>_lgpl|gpl'         FFmpeg builder (contribs_builder_ffmpeg.py)
       bundle:
         description: "Select software bundle"
         type: choice
@@ -36,8 +36,10 @@ on:
           - "libusb,libmtp,librtlsdr"
           - "libexif,taglib,minivideo"
           - "libavif,libheif,libjxl"
-          - "ffmpeg_lgpl"
-          - "ffmpeg_gpl"
+          - "ffmpeg8_lgpl"
+          - "ffmpeg8_gpl"
+          - "ffmpeg9_lgpl"
+          - "ffmpeg9_gpl"
 
 #-------------------------------------------------------------------------------
 # Workflow jobs
