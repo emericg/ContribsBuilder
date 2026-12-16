@@ -52,12 +52,12 @@ print(str(softwares))
 # These software dependencies are needed for this script to run!
 
 ## linux:
-# python3 make pkg-config nasm meson ninja
-# sudo apt-get install gcc g++ make pkgconf nasm meson ninja-build
+# python3 make pkg-config nasm cmake meson ninja
+# sudo apt-get install gcc g++ make pkgconf nasm cmake meson ninja-build
 # sudo apt-get install zlib1g-dev libbz2-dev liblzma-dev libva-dev libdrm-dev libssl-dev
 
 ## macOS:
-# brew install python pkg-config nasm meson ninja
+# brew install python pkg-config nasm cmake meson ninja
 # xcode (15+)
 
 ## Windows:
@@ -68,7 +68,7 @@ print(str(softwares))
 # MSYS2 (https://www.msys2.org/), with make, diffutils, pkg-config and perl (pacman -S make diffutils pkgconf perl)
 # meson & ninja (pip install meson ninja)
 # gas-preprocessor.pl, for arm64 builds (downloaded by the script, runs with the MSYS2 perl)
-# nasm (https://www.nasm.us/, for libavif, libaom x86 assembly)
+# nasm (https://www.nasm.us/, for the x86 assembly of FFmpeg, dav1d, SVT-AV1 and x264)
 
 ## HOST ########################################################################
 
@@ -514,6 +514,36 @@ if ffmpeg_selected:
         print("> Downloading " + FILE_dav1d + "...")
         urllib.request.urlretrieve("https://downloads.videolan.org/pub/videolan/dav1d/" + VERSION_dav1d + "/" + FILE_dav1d, src_dir + FILE_dav1d)
 
+## SVT-AV1
+VERSION_svtav1 = "4.3.0"
+FILE_svtav1 = "SVT-AV1-v" + VERSION_svtav1 + ".tar.bz2"
+DIR_svtav1 = "SVT-AV1-v" + VERSION_svtav1
+
+if ffmpeg_selected:
+    if not os.path.exists(src_dir + FILE_svtav1):
+        print("> Downloading " + FILE_svtav1 + "...")
+        urllib.request.urlretrieve("https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v" + VERSION_svtav1 + "/" + FILE_svtav1, src_dir + FILE_svtav1)
+
+## Opus
+VERSION_opus = "1.6.1"
+FILE_opus = "opus-" + VERSION_opus + ".tar.gz"
+DIR_opus = "opus-" + VERSION_opus
+
+if ffmpeg_selected:
+    if not os.path.exists(src_dir + FILE_opus):
+        print("> Downloading " + FILE_opus + "...")
+        urllib.request.urlretrieve("https://downloads.xiph.org/releases/opus/" + FILE_opus, src_dir + FILE_opus)
+
+## x264 (version: git stable b35605a)
+VERSION_x264 = "b35605ace3ddf7c1a5d67a2eb553f034aef41d55"
+FILE_x264 = "x264-" + VERSION_x264 + ".tar.bz2"
+DIR_x264 = "x264-" + VERSION_x264
+
+if FFMPEG_LICENSE == "gpl":
+    if not os.path.exists(src_dir + FILE_x264):
+        print("> Downloading " + FILE_x264 + "...")
+        urllib.request.urlretrieve("https://code.videolan.org/videolan/x264/-/archive/" + VERSION_x264 + "/" + FILE_x264, src_dir + FILE_x264)
+
 ## zlib
 # Windows only (the other platforms have a system zlib), built as a static library linked into FFmpeg
 VERSION_zlib = "1.4"
@@ -537,6 +567,17 @@ def msys2_path(path):
     if len(path) > 1 and path[1] == ":":
         path = "/" + path[0].lower() + path[2:]
     return path
+
+def msys2_call(command, cwd, env):
+    """
+    @brief Run a command line from an MSYS2 shell, keeping the MSVC environment (PATH, INCLUDE, LIB).
+    @param command: the shell command line.
+    @param cwd: path of the working directory.
+    @param env: the environment of the shell.
+    @return the exit code of the command line.
+    """
+    env = dict(env, MSYS2_PATH_TYPE="inherit", CHERE_INVOKING="1")
+    return subprocess.call([MSYS2_ROOT + "/usr/bin/bash.exe", "-lc", command], cwd=cwd, env=env)
 
 def meson_cross_file(cross_file, os_target, arch, arch_target):
     """
@@ -575,6 +616,48 @@ def meson_cross_file(cross_file, os_target, arch, arch_target):
         f.write("system = '" + ("android" if os_target == "android" else "darwin") + "'\n")
         f.write("cpu_family = '" + cpu_family + "'\ncpu = '" + cpu + "'\nendian = 'little'\n")
     return cross_file
+
+def cmake_cross_args(os_target, arch, arch_target):
+    """
+    @brief Get the CMake arguments to build one architecture of a target.
+    @param os_target: the target OS, as used in TARGETS.
+    @param arch: the architecture being built (multi-architecture targets build each one separately).
+    @param arch_target: the target architecture, as used in TARGETS (tells iOS devices and simulators apart).
+    @return the CMake arguments, empty for the native builds (Linux and Windows).
+    @note On Apple platforms CMAKE_SYSTEM_PROCESSOR is set too: the libraries pick their SIMD code from it (ex: Opus),
+          and CMake gives the host processor otherwise (ex: arm64 while building x86_64 on Apple Silicon).
+    """
+    if os_target in ["linux", "windows"]:
+        return []
+    if os_target == "android":
+        abi = {"armv8": "arm64-v8a", "armv7": "armeabi-v7a", "x86_64": "x86_64", "x86": "x86"}[arch]
+        return ["-DCMAKE_TOOLCHAIN_FILE=" + ANDROID_NDK_ROOT + "/build/cmake/android.toolchain.cmake",
+                "-DANDROID_ABI=" + abi, "-DANDROID_PLATFORM=android-" + ANDROID_API_LEVEL]
+    args = ["-DCMAKE_OSX_ARCHITECTURES=" + arch, "-DCMAKE_SYSTEM_PROCESSOR=" + ("aarch64" if arch == "arm64" else arch)]
+    if os_target == "macOS":
+        return args + ["-DCMAKE_SYSTEM_NAME=Darwin", "-DCMAKE_OSX_DEPLOYMENT_TARGET=" + MACOS_DEPLOYMENT_TARGET]
+    sdk = "iphoneos" if arch_target == "arm64" else "iphonesimulator"
+    return args + ["-DCMAKE_SYSTEM_NAME=iOS", "-DCMAKE_OSX_SYSROOT=" + sdk, "-DCMAKE_OSX_DEPLOYMENT_TARGET=" + IOS_DEPLOYMENT_TARGET]
+
+def android_pkgconfig_cleanup(os_target, pkgconfig_dir):
+    """
+    @brief Remove the private link flags that don't apply to Android from the pkg-config files of a prefix.
+    @param os_target: the target OS, nothing is done unless it's "android".
+    @param pkgconfig_dir: path of the pkg-config directory to clean.
+    @note Android has no libpthread (pthreads are part of libc).
+    """
+    if os_target != "android" or not os.path.isdir(pkgconfig_dir):
+        return
+    for name in os.listdir(pkgconfig_dir):
+        if name.endswith(".pc"):
+            with open(pkgconfig_dir + name, "r+", encoding="utf-8") as pc:
+                lines = pc.read().split("\n")
+                for i, line in enumerate(lines):
+                    if line.startswith("Libs"):
+                        lines[i] = " ".join(flag for flag in line.split(" ") if flag != "-lpthread")
+                pc.seek(0)
+                pc.truncate()
+                pc.write("\n".join(lines))
 
 def android_openssl_dirs(arch):
     """
@@ -659,13 +742,30 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
     @param arch_target: the target architecture, as used in TARGETS.
     @param build_dir: path of the target build directory, holding the extracted sources.
     @param deps_dir: path of the private install prefix.
-    @note dav1d is built everywhere, zlib only on Windows (the other platforms have a system zlib).
+    @return the FFmpeg configure arguments enabling the encoders that were built for this architecture.
+    @note dav1d and Opus are built everywhere, zlib only on Windows (the other platforms have a system zlib).
+    @note SVT-AV1 is only built for 64-bit architectures (Android armv7 and x86 have no AV1 encoder),
+          and not for Windows arm64 (its GNU style ARM assembly doesn't build with MSVC).
+    @note x264 is GPL: only built for ffmpeg_gpl.
     @note On Android, KDAB's OpenSSL (libssl_3.so, libcrypto_3.so, the build Qt applications ship) gets a pkg-config file: FFmpeg's configure only knows the -lssl -lcrypto names otherwise.
-    @note The libraries end up inside the FFmpeg shared libraries, the private prefix isn't deployed (except dav1d on iOS, where FFmpeg is static too).
+    @note The libraries end up inside the FFmpeg shared libraries, the private prefix isn't deployed (except its static libraries on iOS, where FFmpeg is static too).
     @note On Windows, the static libraries also get the names FFmpeg's MSVC toolchain links ('-ldav1d' > dav1d.lib, and the special case '-lz' > zlib.lib).
     @note On Windows, the libraries use the dynamic CRT (/MD, the meson and CMake release default), like FFmpeg and Qt.
+    @note SVT-AV1's link time optimization is disabled: the static library would hold compiler specific bitcode.
     """
     deps_prefix = deps_dir.replace("\\", "/")
+    static_lib = lambda name: deps_dir + "lib/" + (name + ".lib" if os_target == "windows" else "lib" + name + ".a")
+    ffmpeg_args = []
+
+    def cmake_build(name, source_dir, args):
+        dep_build_dir = build_dir + name + "-build-" + arch + "/"
+        if os.path.isdir(dep_build_dir):
+            shutil.rmtree(dep_build_dir)
+        subprocess.check_call(["cmake", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE, "-DCMAKE_INSTALL_PREFIX=" + deps_prefix,
+                               "-DCMAKE_INSTALL_LIBDIR=lib", "-DBUILD_SHARED_LIBS=OFF", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"]
+                              + cmake_cross_args(os_target, arch, arch_target) + args + ["-S", source_dir, "-B", dep_build_dir])
+        subprocess.check_call(["cmake", "--build", dep_build_dir, "--config", BUILD_TYPE, "--parallel", str(JOBS)])
+        subprocess.check_call(["cmake", "--install", dep_build_dir, "--config", BUILD_TYPE])
 
     if os_target == "android":
         ssl_include_dir, ssl_lib_dir = android_openssl_dirs(arch)
@@ -704,17 +804,72 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
 
     if os_target == "windows" and not os.path.exists(deps_dir + "lib/zlib.lib"):
         print("> Building zlib (" + arch + ")")
-        zlib_build_dir = build_dir + "zlib-build-" + arch + "/"
-        subprocess.check_call(["cmake", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE,
-                               "-DZLIB_BUILD_SHARED=OFF", "-DZLIB_BUILD_TESTING=OFF", "-DCMAKE_INSTALL_PREFIX=" + deps_prefix,
-                               "-S", build_dir + DIR_zlib, "-B", zlib_build_dir])
-        subprocess.check_call(["cmake", "--build", zlib_build_dir, "--config", BUILD_TYPE, "--parallel", str(JOBS)])
-        subprocess.check_call(["cmake", "--install", zlib_build_dir, "--config", BUILD_TYPE])
+        cmake_build("zlib", build_dir + DIR_zlib, ["-DZLIB_BUILD_SHARED=OFF", "-DZLIB_BUILD_TESTING=OFF"])
         zlib_static = glob.glob(deps_dir + "lib/libz*.lib") + glob.glob(deps_dir + "lib/zs.lib")
         if not zlib_static:
             print("ERROR: zlib static library not found in " + deps_dir + "lib/")
             sys.exit(1)
         shutil.copy2(zlib_static[0], deps_dir + "lib/zlib.lib")
+
+    if not os.path.exists(static_lib("opus")):
+        print("> Building Opus (" + arch + ")")
+        cmake_build("opus", build_dir + DIR_opus, ["-DOPUS_BUILD_SHARED_LIBRARY=OFF", "-DOPUS_BUILD_TESTING=OFF",
+                                                   "-DOPUS_BUILD_PROGRAMS=OFF", "-DBUILD_TESTING=OFF"])
+    ffmpeg_args.append("--enable-libopus")
+
+    if arch not in ["armv7", "x86"] and not (os_target == "windows" and arch == "arm64"):
+        if not os.path.exists(static_lib("SvtAv1Enc")):
+            print("> Building SVT-AV1 (" + arch + ")")
+            cmake_build("svtav1", build_dir + DIR_svtav1, ["-DBUILD_APPS=OFF", "-DBUILD_TESTING=OFF", "-DSVT_AV1_LTO=OFF"])
+        ffmpeg_args.append("--enable-libsvtav1")
+
+    if FFMPEG_LICENSE == "gpl":
+        if not os.path.exists(deps_dir + "lib/" + ("libx264.lib" if os_target == "windows" else "libx264.a")):
+            print("> Building x264 (" + arch + ")")
+            x264_build_dir = build_dir + "x264-build-" + arch + "/"
+            if os.path.isdir(x264_build_dir):
+                shutil.rmtree(x264_build_dir)
+            os.makedirs(x264_build_dir)
+            x264_args = ["--prefix=" + deps_prefix, "--enable-static", "--enable-pic", "--disable-cli", "--disable-opencl",
+                         "--disable-lavf", "--disable-swscale", "--disable-ffms", "--disable-gpac", "--disable-lsmash", "--disable-avs"]
+            if DEBUG_SYMBOLS:
+                x264_args.append("--enable-debug")
+            x264_env = os.environ.copy()
+            if os_target == "android":
+                x264_env, host_args = autotools_env(os_target, arch, ANDROID_NDK_ROOT, ANDROID_API_LEVEL)
+                x264_args += host_args
+                if arch == "x86":
+                    # 32-bit x86 assembly isn't position independent: Android refuses text relocations
+                    x264_args.append("--disable-asm")
+            elif os_target in ["macOS", "iOS"]:
+                x264_args.append("--host=" + ("aarch64" if arch == "arm64" else "x86_64") + "-apple-darwin")
+                if os_target == "macOS":
+                    x264_env["CC"] = "clang -arch " + arch + " -mmacosx-version-min=" + MACOS_DEPLOYMENT_TARGET
+                else:
+                    sdk = "iphoneos" if arch_target == "arm64" else "iphonesimulator"
+                    sdk_path = subprocess.check_output(["xcrun", "--sdk", sdk, "--show-sdk-path"]).decode().strip()
+                    x264_env["CC"] = ("xcrun --sdk " + sdk + " clang -arch " + arch + " -isysroot " + sdk_path + " "
+                                      + ("-miphoneos-version-min=" if sdk == "iphoneos" else "-mios-simulator-version-min=") + IOS_DEPLOYMENT_TARGET)
+            elif os_target == "windows":
+                # x264's configure only supports MSVC from an MSYS2 shell, its arm64 assembly goes through its own gas-preprocessor.pl
+                x264_env["CC"] = "cl"
+                x264_args += ["--host=" + ("aarch64" if arch == "arm64" else "x86_64") + "-w64-mingw32", "--extra-cflags=-MD"]
+
+            if os_target == "windows":
+                import shlex
+                x264_cmd = " ".join([shlex.quote(msys2_path(build_dir + DIR_x264 + "/configure"))] + [shlex.quote(a) for a in x264_args])
+                x264_cmd += " && make -j" + str(JOBS) + " && make install-lib-static"
+                if msys2_call(x264_cmd, x264_build_dir, x264_env) != 0:
+                    print("ERROR: x264 build failed (" + arch + ")")
+                    sys.exit(1)
+            else:
+                subprocess.check_call([build_dir + DIR_x264 + "/configure"] + x264_args, cwd=x264_build_dir, env=x264_env)
+                subprocess.check_call(["make", "-j" + str(JOBS)], cwd=x264_build_dir, env=x264_env)
+                subprocess.check_call(["make", "install-lib-static"], cwd=x264_build_dir, env=x264_env)
+        ffmpeg_args.append("--enable-libx264")
+
+    android_pkgconfig_cleanup(os_target, deps_dir + "lib/pkgconfig/")
+    return ffmpeg_args
 
 for TARGET in TARGETS:
 
@@ -743,8 +898,13 @@ for TARGET in TARGETS:
 
     ## FFmpeg
     if ffmpeg_selected:
-        for ffmpeg_src in [FILE_ffmpeg, FILE_dav1d] + ([FILE_zlib] if OS_TARGET == "windows" else []):
-            if not os.path.isdir(build_dir + ffmpeg_src[:-len(".tar.xz")]):
+        ffmpeg_sources = [(FILE_ffmpeg, DIR_ffmpeg), (FILE_dav1d, DIR_dav1d), (FILE_svtav1, DIR_svtav1), (FILE_opus, DIR_opus)]
+        if FFMPEG_LICENSE == "gpl":
+            ffmpeg_sources.append((FILE_x264, DIR_x264))
+        if OS_TARGET == "windows":
+            ffmpeg_sources.append((FILE_zlib, DIR_zlib))
+        for ffmpeg_src, ffmpeg_src_dir in ffmpeg_sources:
+            if not os.path.isdir(build_dir + ffmpeg_src_dir):
                 print("> Extracting " + ffmpeg_src)
                 tarfile.open(src_dir + ffmpeg_src).extractall(build_dir)
 
@@ -782,14 +942,15 @@ for TARGET in TARGETS:
 
             # Static dependencies, found by configure through their pkg-config files
             ffmpeg_deps_dir = build_dir + "ffmpeg-deps-" + arch + "/"
-            ffmpeg_deps(OS_TARGET, arch, ARCH_TARGET, build_dir, ffmpeg_deps_dir)
+            ffmpeg_args += ffmpeg_deps(OS_TARGET, arch, ARCH_TARGET, build_dir, ffmpeg_deps_dir)
             ffmpeg_pkgconfig_dir = ffmpeg_deps_dir + "lib/pkgconfig"
             if OS_TARGET == "linux":
                 # the system libraries (libva, libdrm) are found through pkg-config too
                 ffmpeg_env["PKG_CONFIG_PATH"] = os.pathsep.join(filter(None, [ffmpeg_pkgconfig_dir, ffmpeg_env.get("PKG_CONFIG_PATH")]))
             else:
                 ffmpeg_env["PKG_CONFIG_LIBDIR"] = ffmpeg_pkgconfig_dir
-                ffmpeg_args.append("--pkg-config-flags=--static")
+            # the static dependencies need their private libraries (ex: Opus needs -lm)
+            ffmpeg_args.append("--pkg-config-flags=--static")
 
             if OS_TARGET == "linux":
                 # $ORIGIN runpath, so the libraries find each other in their own directory.
@@ -850,15 +1011,23 @@ for TARGET in TARGETS:
             if OS_TARGET == "windows":
                 # configure and make run from an MSYS2 shell, keeping the MSVC environment (PATH, INCLUDE, LIB)
                 import shlex
-                ffmpeg_env["MSYS2_PATH_TYPE"] = "inherit"
-                ffmpeg_env["CHERE_INVOKING"] = "1"
                 ffmpeg_shell_env = "export PKG_CONFIG_LIBDIR=" + shlex.quote(msys2_path(ffmpeg_pkgconfig_dir)) + " && "
                 if arch == "arm64":
                     # armasm64 assembles the GNU style ARM assembly through gas-preprocessor.pl
                     ffmpeg_shell_env += "export PATH=" + shlex.quote(msys2_path(DIR_gaspp)) + ":\"$PATH\" && "
                 ffmpeg_cmd = ffmpeg_shell_env + " ".join([shlex.quote(msys2_path(build_dir + DIR_ffmpeg + "/configure"))] + [shlex.quote(a) for a in ffmpeg_args])
+                if msys2_call(ffmpeg_cmd, ffmpeg_build_dir, ffmpeg_env) != 0:
+                    # The CI logs only show configure's last line, the failed test is detailed in its log
+                    config_log = ffmpeg_build_dir + "ffbuild/config.log"
+                    if os.path.exists(config_log):
+                        print("> End of " + config_log + ":")
+                        with open(config_log, encoding="utf-8", errors="replace") as f:
+                            print("".join(f.readlines()[-100:]))
+                    sys.exit(1)
                 ffmpeg_cmd = ffmpeg_shell_env + "make -j" + str(JOBS) + " && make install"
-                subprocess.check_call([MSYS2_ROOT + "/usr/bin/bash.exe", "-lc", ffmpeg_cmd], cwd=ffmpeg_build_dir, env=ffmpeg_env)
+                if msys2_call(ffmpeg_cmd, ffmpeg_build_dir, ffmpeg_env) != 0:
+                    print("ERROR: FFmpeg build failed (" + arch + ")")
+                    sys.exit(1)
             else:
                 subprocess.check_call([build_dir + DIR_ffmpeg + "/configure"] + ffmpeg_args, cwd=ffmpeg_build_dir, env=ffmpeg_env)
                 subprocess.check_call(["make", "-j" + str(JOBS)], cwd=ffmpeg_build_dir, env=ffmpeg_env)
@@ -874,11 +1043,15 @@ for TARGET in TARGETS:
                 lib_name = os.path.basename(lib_file)
                 subprocess.check_call(["lipo", "-create"] + [d + "lib/" + lib_name for d in staging_dirs] + ["-output", env_prefix_dir + "lib/" + lib_name])
 
-        # FFmpeg is static on iOS: applications link dav1d too
+        # FFmpeg is static on iOS: applications link its dependencies too (dav1d, Opus, SVT-AV1, x264)
         if OS_TARGET == "iOS":
-            dav1d_libs = [build_dir + "ffmpeg-deps-" + arch + "/lib/libdav1d.a" for arch in ffmpeg_archs]
             os.makedirs(env_prefix_dir + "lib/", exist_ok=True)
-            subprocess.check_call(["lipo", "-create"] + dav1d_libs + ["-output", env_prefix_dir + "lib/libdav1d.a"])
+            for dep_lib in glob.glob(build_dir + "ffmpeg-deps-" + ffmpeg_archs[0] + "/lib/*.a"):
+                dep_name = os.path.basename(dep_lib)
+                if dep_name == "libx264.a" and FFMPEG_LICENSE != "gpl":
+                    continue # left by an ffmpeg_gpl build of the same build directory
+                dep_libs = [build_dir + "ffmpeg-deps-" + arch + "/lib/" + dep_name for arch in ffmpeg_archs]
+                subprocess.check_call(["lipo", "-create"] + dep_libs + ["-output", env_prefix_dir + "lib/" + dep_name])
 
         # FFmpeg links KDAB's OpenSSL on Android: shipped next to it
         if OS_TARGET == "android":
