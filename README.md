@@ -103,11 +103,11 @@ Archive paths start at the folder they're meant to be extracted into:
 | Capture, filters      | —                  | —                       | AVFoundation, CoreImage | —                    | —                          |
 | TLS (https)           | OpenSSL 3 (system) | Schannel                | SecureTransport         | SecureTransport      | OpenSSL 3 (KDAB, deployed) |
 | dav1d (AV1 decoder)   | static             | static                  | static                  | libdav1d.a, deployed | static                     |
-| SVT-AV1 (AV1 encoder) | static             | static, x86_64 only     | static                  | static, deployed     | static, armv8 & x86_64    |
+| SVT-AV1 (AV1 encoder) | static             | static, x86_64 only     | static                  | static, deployed     | static, armv8 & x86_64     |
 | Opus (audio encoder)  | static             | static                  | static                  | static, deployed     | static                     |
 | libvpx (VP8/VP9)      | static             | static                  | static                  | static, deployed     | static                     |
 | x264 (ffmpeg_gpl)     | static             | static                  | static                  | static, deployed     | static                     |
-| x265 (ffmpeg_gpl)     | static             | static                  | static                  | static, deployed     | static                     |
+| x265 (ffmpeg_gpl)     | static, 8+10-bit   | static, 8+10-bit        | static, 8+10-bit        | 8+10-bit, deployed   | static, 8+10-bit (64-bit)  |
 | zlib                  | system             | static (built)          | system                  | system               | NDK                        |
 | bzip2                 | system             | —                       | system                  | system               | —                          |
 | lzma                  | system             | —                       | —                       | —                    | —                          |

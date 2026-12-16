@@ -777,7 +777,9 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
     @note SVT-AV1 is only built for 64-bit architectures (Android armv7 and x86 have no AV1 encoder), and not for Windows arm64 (its GNU style ARM assembly doesn't build with MSVC).
     @note libvpx is built everywhere, with its own configure (Visual Studio projects built by msbuild on Windows, x86_64 assembly through yasm). The Android x86 and iOS simulator builds have no SIMD code (generic target).
     @note x264 and x265 are GPL: only built for ffmpeg_gpl.
-    @note x265 is 8-bit only. It has no assembly on Android (except x86_64), iOS arm64 and Windows arm64: its ARM assembly is built by custom commands, without the target flags of these cross builds (or with GNU flags for MSVC).
+    @note libvpx encodes VP9 in 8, 10 and 12-bit.
+    @note x265 encodes in 8 and 10-bit (Main and Main10): a Main10 library is built and merged into libx265, except on Android armv7 and x86 (8-bit only, x265 only supports high bit depths on 64-bit architectures).
+    @note x265 has no assembly on Android (except x86_64), iOS arm64 and Windows arm64: its ARM assembly is built by custom commands, without the target flags of these cross builds (or with GNU flags for MSVC).
     @note x265 is C++: FFmpeg links its C++ runtime (libstdc++ on Linux, libc++ on Apple platforms, libc++_shared on Android).
     @note On Windows, x265 reads the registry: its pkg-config file gets advapi32, which x265 leaves out (MinGW links it by default).
     @note NVIDIA (nv-codec-headers, Linux and Windows) and AMD AMF (Windows) are headers only: FFmpeg loads the driver libraries at runtime, they're not runtime dependencies.
@@ -792,7 +794,15 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
     static_lib = lambda name: deps_dir + "lib/" + (name + ".lib" if os_target == "windows" else "lib" + name + ".a")
     ffmpeg_args = []
 
-    def cmake_build(name, source_dir, args):
+    def cmake_build(name, source_dir, args, install=True):
+        """
+        @brief Configure and build a CMake dependency (static, Ninja), then install it into the private prefix.
+        @param name: the dependency name, for its build directory.
+        @param source_dir: path of the directory holding the CMakeLists.txt.
+        @param args: the dependency's own configure arguments.
+        @param install: False to leave the build in its build directory.
+        @return the path of the build directory.
+        """
         dep_build_dir = build_dir + name + "-build-" + arch + "/"
         if os.path.isdir(dep_build_dir):
             shutil.rmtree(dep_build_dir)
@@ -804,7 +814,9 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
                                "-DCMAKE_INSTALL_LIBDIR=lib", "-DBUILD_SHARED_LIBS=OFF", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"]
                               + cmake_cross_args(os_target, arch, arch_target) + args + ["-S", source_dir, "-B", dep_build_dir], env=cmake_env)
         subprocess.check_call(["cmake", "--build", dep_build_dir, "--config", BUILD_TYPE, "--parallel", str(JOBS)], env=cmake_env)
-        subprocess.check_call(["cmake", "--install", dep_build_dir, "--config", BUILD_TYPE], env=cmake_env)
+        if install:
+            subprocess.check_call(["cmake", "--install", dep_build_dir, "--config", BUILD_TYPE], env=cmake_env)
+        return dep_build_dir
 
     if os_target == "android":
         ssl_include_dir, ssl_lib_dir = android_openssl_dirs(arch)
@@ -927,9 +939,31 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
                 x265_args.append("-DANDROID_STL=c++_shared")
             if (os_target == "android" and arch != "x86_64") or (os_target in ["iOS", "windows"] and arch == "arm64"):
                 x265_args.append("-DENABLE_ASSEMBLY=OFF")
+            x265_lib = deps_dir + "lib/" + ("x265-static.lib" if os_target == "windows" else "libx265.a")
+            x265_10bit_lib = None
+            if arch not in ["armv7", "x86"]:
+                # x265 builds one bit depth per library: the Main10 one is linked into the 8-bit one (x265_api_get(10))
+                x265_10bit_dir = cmake_build("x265-10bit", build_dir + DIR_x265 + "/source", x265_args + ["-DHIGH_BIT_DEPTH=ON", "-DEXPORT_C_API=OFF"], install=False)
+                x265_10bit_lib = (x265_10bit_dir + os.path.basename(x265_lib)).replace("\\", "/")
+                x265_args += ["-DEXTRA_LIB=" + x265_10bit_lib, "-DLINKED_10BIT=ON"]
             cmake_build("x265", build_dir + DIR_x265 + "/source", x265_args)
-            if os_target == "windows":
-                shutil.copy2(deps_dir + "lib/x265-static.lib", deps_dir + "lib/x265.lib")
+            if x265_10bit_lib:
+                print("> Merging the x265 8-bit and 10-bit libraries (" + arch + ")")
+                x265_8bit_lib = build_dir + "x265-8bit-" + arch + os.path.splitext(x265_lib)[1]
+                shutil.move(x265_lib, x265_8bit_lib)
+                if os_target == "windows":
+                    # both libraries hold objects of the same names
+                    subprocess.check_call(["lib.exe", "/nologo", "/ignore:4006", "/ignore:4221", "/OUT:" + static_lib("x265"), x265_8bit_lib, x265_10bit_lib])
+                elif os_target in ["macOS", "iOS"]:
+                    subprocess.check_call(["xcrun", "libtool", "-static", "-o", x265_lib, x265_8bit_lib, x265_10bit_lib])
+                else:
+                    ar = "ar"
+                    if os_target == "android":
+                        ar = os.path.dirname(autotools_env(os_target, arch, ANDROID_NDK_ROOT, ANDROID_API_LEVEL)[0]["CC"]) + "/llvm-ar"
+                    ar_script = "CREATE " + x265_lib + "\nADDLIB " + x265_8bit_lib + "\nADDLIB " + x265_10bit_lib + "\nSAVE\nEND\n"
+                    subprocess.run([ar, "-M"], input=ar_script.encode(), check=True)
+            elif os_target == "windows":
+                shutil.copy2(x265_lib, static_lib("x265"))
             if os_target in ["android", "windows"]:
                 x265_pc = deps_dir + "lib/pkgconfig/x265.pc"
                 with open(x265_pc, "r+", encoding="utf-8") as pc:
@@ -953,7 +987,7 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
         if os.path.isdir(vpx_build_dir):
             shutil.rmtree(vpx_build_dir)
         os.makedirs(vpx_build_dir)
-        vpx_args = ["--prefix=" + deps_prefix, "--enable-static", "--disable-shared", "--enable-pic", "--enable-vp8", "--enable-vp9",
+        vpx_args = ["--prefix=" + deps_prefix, "--enable-static", "--disable-shared", "--enable-pic", "--enable-vp8", "--enable-vp9", "--enable-vp9-highbitdepth",
                     "--disable-examples", "--disable-tools", "--disable-docs", "--disable-unit-tests", "--disable-webm-io", "--disable-libyuv"]
         if DEBUG_SYMBOLS:
             vpx_args.append("--enable-debug")
