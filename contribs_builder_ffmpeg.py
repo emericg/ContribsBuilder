@@ -65,10 +65,11 @@ print(str(softwares))
 # cmake (https://cmake.org/download/)
 # ninja (https://ninja-build.org/, also installed by Visual Studio's C++ CMake tools)
 # MSVC (2022+): run the script from its developer environment for the target architecture (Developer Command Prompt, or vcvarsall.bat x64|arm64)
-# MSYS2 (https://www.msys2.org/), with make, diffutils, pkg-config and perl (pacman -S make diffutils pkgconf perl)
+# MSYS2 (https://www.msys2.org/), with make, diffutils, pkg-config, perl and yasm (pacman -S make diffutils pkgconf perl yasm)
+# msbuild (part of Visual Studio, in the developer environment PATH), for libvpx
 # meson & ninja (pip install meson ninja)
 # gas-preprocessor.pl, for arm64 builds (downloaded by the script, runs with the MSYS2 perl)
-# nasm (https://www.nasm.us/, for the x86 assembly of FFmpeg, dav1d, SVT-AV1 and x264)
+# nasm (https://www.nasm.us/, for the x86 assembly of FFmpeg, dav1d, SVT-AV1, x264 and x265, yasm for libvpx)
 
 ## HOST ########################################################################
 
@@ -530,6 +531,26 @@ if FFMPEG_LICENSE == "gpl":
         print("> Downloading " + FILE_x264 + "...")
         urllib.request.urlretrieve("https://code.videolan.org/videolan/x264/-/archive/" + VERSION_x264 + "/" + FILE_x264, src_dir + FILE_x264)
 
+## x265
+VERSION_x265 = "4.2"
+FILE_x265 = "x265_" + VERSION_x265 + ".tar.gz"
+DIR_x265 = "x265_" + VERSION_x265
+
+if FFMPEG_LICENSE == "gpl":
+    if not os.path.exists(src_dir + FILE_x265):
+        print("> Downloading " + FILE_x265 + "...")
+        urllib.request.urlretrieve("https://downloads.videolan.org/pub/videolan/x265/" + FILE_x265, src_dir + FILE_x265)
+
+## libvpx
+VERSION_libvpx = "1.17.0"
+FILE_libvpx = "libvpx-" + VERSION_libvpx + ".tar.gz"
+DIR_libvpx = "libvpx-" + VERSION_libvpx
+
+if ffmpeg_selected:
+    if not os.path.exists(src_dir + FILE_libvpx):
+        print("> Downloading " + FILE_libvpx + "...")
+        urllib.request.urlretrieve("https://github.com/webmproject/libvpx/archive/refs/tags/v" + VERSION_libvpx + ".tar.gz", src_dir + FILE_libvpx)
+
 ## zlib
 # Windows only (the other platforms have a system zlib), built as a static library linked into FFmpeg
 VERSION_zlib = "1.4"
@@ -676,12 +697,16 @@ def ffmpeg_check_dependencies(os_target, arch_target, prefix_dir):
                  and re.search(r"\.(so(\.\d+)*|dylib|dll)$", f)] if own_libs else []
 
     if os_target == "linux":
-        # glibc, and the system libraries FFmpeg is configured with (OpenSSL: the 3.x ABI of the oldest supported distribution)
+        # glibc, and the system libraries FFmpeg is configured with (OpenSSL: the 3.x ABI of the oldest supported distribution),
+        # plus the GCC C++ runtime of x265 (ffmpeg_gpl), and the glibc vector math its -ffast-math code calls (libmvec)
         system_libs = ["libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1", "libz.so.1", "libbz2.so.1.0",
-                       "liblzma.so.5", "libva.so.2", "libva-drm.so.2", "libdrm.so.2", "libssl.so.3", "libcrypto.so.3"]
+                       "liblzma.so.5", "libva.so.2", "libva-drm.so.2", "libdrm.so.2", "libssl.so.3", "libcrypto.so.3",
+                       "libstdc++.so.6", "libgcc_s.so.1", "libmvec.so.1"]
         is_system = lambda dep: dep in system_libs or dep.startswith("ld-linux")
     elif os_target == "android":
-        system_libs = ["libc.so", "libm.so", "libdl.so", "liblog.so", "libz.so", "libandroid.so", "libmediandk.so", "libcamera2ndk.so"]
+        # plus the C++ runtime of x265 (ffmpeg_gpl), the one Qt applications ship
+        system_libs = ["libc.so", "libm.so", "libdl.so", "liblog.so", "libz.so", "libandroid.so", "libmediandk.so", "libcamera2ndk.so",
+                       "libc++_shared.so"]
         is_system = lambda dep: dep in system_libs
     elif os_target == "macOS":
         is_system = lambda dep: dep.startswith("/usr/lib/") or dep.startswith("/System/Library/")
@@ -732,7 +757,12 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
     @note dav1d and Opus are built everywhere, zlib only on Windows (the other platforms have a system zlib).
     @note SVT-AV1 is only built for 64-bit architectures (Android armv7 and x86 have no AV1 encoder),
           and not for Windows arm64 (its GNU style ARM assembly doesn't build with MSVC).
-    @note x264 is GPL: only built for ffmpeg_gpl.
+    @note libvpx is built everywhere, with its own configure (Visual Studio projects built by msbuild on Windows, x86_64 assembly through yasm).
+          The Android x86 and iOS simulator builds have no SIMD code (generic target).
+    @note x264 and x265 are GPL: only built for ffmpeg_gpl.
+    @note x265 is 8-bit only. It has no assembly on Android (except x86_64), iOS arm64 and Windows arm64:
+          its ARM assembly is built by custom commands, without the target flags of these cross builds (or with GNU flags for MSVC).
+    @note x265 is C++: FFmpeg links its C++ runtime (libstdc++ on Linux, libc++ on Apple platforms, libc++_shared on Android).
     @note On Android, KDAB's OpenSSL (libssl_3.so, libcrypto_3.so, the build Qt applications ship) gets a pkg-config file: FFmpeg's configure only knows the -lssl -lcrypto names otherwise.
     @note The libraries end up inside the FFmpeg shared libraries, the private prefix isn't deployed (except its static libraries on iOS, where FFmpeg is static too).
     @note On Windows, the static libraries also get the names FFmpeg's MSVC toolchain links ('-ldav1d' > dav1d.lib, and the special case '-lz' > zlib.lib).
@@ -859,6 +889,88 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
                 subprocess.check_call(["make", "install-lib-static"], cwd=x264_build_dir, env=x264_env)
         ffmpeg_args.append("--enable-libx264")
 
+        if not os.path.exists(static_lib("x265")):
+            print("> Building x265 (" + arch + ")")
+            x265_args = ["-DENABLE_SHARED=OFF", "-DENABLE_CLI=OFF", "-DENABLE_LIBNUMA=OFF"]
+            if os_target == "android":
+                x265_args.append("-DANDROID_STL=c++_shared")
+            if (os_target == "android" and arch != "x86_64") or (os_target in ["iOS", "windows"] and arch == "arm64"):
+                x265_args.append("-DENABLE_ASSEMBLY=OFF")
+            cmake_build("x265", build_dir + DIR_x265 + "/source", x265_args)
+            if os_target == "windows":
+                shutil.copy2(deps_dir + "lib/x265-static.lib", deps_dir + "lib/x265.lib")
+            if os_target == "android":
+                x265_pc = deps_dir + "lib/pkgconfig/x265.pc"
+                with open(x265_pc, "r+", encoding="utf-8") as pc:
+                    lines = pc.read().split("\n")
+                    for i, line in enumerate(lines):
+                        if line.startswith("Libs.private:"):
+                            flags = [flag for flag in line.split()[1:] if not re.search(r"c\+\+|stdc|gcc|unwind", flag)]
+                            lines[i] = " ".join(["Libs.private:", "-lc++_shared"] + flags)
+                    pc.seek(0)
+                    pc.truncate()
+                    pc.write("\n".join(lines))
+        ffmpeg_args.append("--enable-libx265")
+
+    if not os.path.exists(static_lib("vpx")):
+        print("> Building libvpx (" + arch + ")")
+        vpx_build_dir = build_dir + "libvpx-build-" + arch + "/"
+        if os.path.isdir(vpx_build_dir):
+            shutil.rmtree(vpx_build_dir)
+        os.makedirs(vpx_build_dir)
+        vpx_args = ["--prefix=" + deps_prefix, "--enable-static", "--disable-shared", "--enable-pic", "--enable-vp8", "--enable-vp9",
+                    "--disable-examples", "--disable-tools", "--disable-docs", "--disable-unit-tests", "--disable-webm-io", "--disable-libyuv"]
+        if DEBUG_SYMBOLS:
+            vpx_args.append("--enable-debug")
+        vpx_env = os.environ.copy()
+        if os_target == "android":
+            vpx_env, _ = autotools_env(os_target, arch, ANDROID_NDK_ROOT, ANDROID_API_LEVEL)
+            vpx_env["LD"] = vpx_env["CC"]
+            vpx_env["NM"] = os.path.dirname(vpx_env["CC"]) + "/llvm-nm"
+            if arch in ["armv8", "armv7"]:
+                vpx_env["AS"] = vpx_env["CC"]
+            vpx_args.append("--target=" + {"armv8": "arm64-android-gcc", "armv7": "armv7-android-gcc",
+                                           "x86_64": "x86_64-android-gcc", "x86": "generic-gnu"}[arch])
+        elif os_target == "macOS":
+            vpx_env.update(CC="clang", CXX="clang++")
+            vpx_args += ["--target=" + arch + "-darwin20-gcc", "--extra-cflags=-mmacosx-version-min=" + MACOS_DEPLOYMENT_TARGET]
+        elif os_target == "iOS" and arch_target == "arm64":
+            vpx_args += ["--target=arm64-darwin-gcc", "--extra-cflags=-miphoneos-version-min=" + IOS_DEPLOYMENT_TARGET]
+        elif os_target == "iOS":
+            sdk_path = subprocess.check_output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"]).decode().strip()
+            sim_flags = " -arch " + arch + " -isysroot " + sdk_path + " -mios-simulator-version-min=" + IOS_DEPLOYMENT_TARGET
+            vpx_env.update(CC="xcrun --sdk iphonesimulator clang" + sim_flags, CXX="xcrun --sdk iphonesimulator clang++" + sim_flags,
+                           LD="xcrun --sdk iphonesimulator clang" + sim_flags)
+            vpx_args.append("--target=generic-gnu")
+        elif os_target == "windows":
+            vpx_args.append("--target=" + ("arm64" if arch == "arm64" else "x86_64") + "-win64-vs17")
+            if arch != "arm64":
+                vpx_args.append("--as=yasm")
+
+        if os_target == "windows":
+            import shlex
+            vpx_platform = "ARM64" if arch == "arm64" else "x64"
+            vpx_cmd = " ".join([shlex.quote(msys2_path(build_dir + DIR_libvpx + "/configure"))] + [shlex.quote(a) for a in vpx_args])
+            vpx_cmd += " && make -j" + str(JOBS) + " NO_LAUNCH_DEVENV=1"
+            vpx_cmd += " && msbuild.exe vpx.sln -m:" + str(JOBS) + " -t:Build -p:Configuration=Release -p:Platform=" + vpx_platform
+            if msys2_call(vpx_cmd, vpx_build_dir, vpx_env) != 0:
+                print("ERROR: libvpx build failed (" + arch + ")")
+                sys.exit(1)
+            os.makedirs(deps_dir + "include/vpx/", exist_ok=True)
+            for header in glob.glob(build_dir + DIR_libvpx + "/vpx/*.h"):
+                shutil.copy2(header, deps_dir + "include/vpx/")
+            shutil.copy2(vpx_build_dir + vpx_platform + "/Release/vpxmd.lib", static_lib("vpx"))
+            os.makedirs(deps_dir + "lib/pkgconfig/", exist_ok=True)
+            with open(deps_dir + "lib/pkgconfig/vpx.pc", "w", encoding="utf-8") as f:
+                f.write("prefix=" + deps_prefix.rstrip("/") + "\nlibdir=${prefix}/lib\nincludedir=${prefix}/include\n\n")
+                f.write("Name: vpx\nDescription: WebM Project VPx codec implementation\nVersion: " + VERSION_libvpx + "\n")
+                f.write("Libs: -L${libdir} -lvpx\nCflags: -I${includedir}\n")
+        else:
+            subprocess.check_call([build_dir + DIR_libvpx + "/configure"] + vpx_args, cwd=vpx_build_dir, env=vpx_env)
+            subprocess.check_call(["make", "-j" + str(JOBS)], cwd=vpx_build_dir, env=vpx_env)
+            subprocess.check_call(["make", "install"], cwd=vpx_build_dir, env=vpx_env)
+    ffmpeg_args.append("--enable-libvpx")
+
     android_pkgconfig_cleanup(os_target, deps_dir + "lib/pkgconfig/")
     return ffmpeg_args
 
@@ -890,8 +1002,9 @@ for TARGET in TARGETS:
     ## FFmpeg
     if ffmpeg_selected:
         ffmpeg_sources = [(FILE_ffmpeg, DIR_ffmpeg), (FILE_dav1d, DIR_dav1d), (FILE_svtav1, DIR_svtav1), (FILE_opus, DIR_opus)]
+        ffmpeg_sources.append((FILE_libvpx, DIR_libvpx))
         if FFMPEG_LICENSE == "gpl":
-            ffmpeg_sources.append((FILE_x264, DIR_x264))
+            ffmpeg_sources += [(FILE_x264, DIR_x264), (FILE_x265, DIR_x265)]
         if OS_TARGET == "windows":
             ffmpeg_sources.append((FILE_zlib, DIR_zlib))
         for ffmpeg_src, ffmpeg_src_dir in ffmpeg_sources:
@@ -1034,12 +1147,12 @@ for TARGET in TARGETS:
                 lib_name = os.path.basename(lib_file)
                 subprocess.check_call(["lipo", "-create"] + [d + "lib/" + lib_name for d in staging_dirs] + ["-output", env_prefix_dir + "lib/" + lib_name])
 
-        # FFmpeg is static on iOS: applications link its dependencies too (dav1d, Opus, SVT-AV1, x264)
+        # FFmpeg is static on iOS: applications link its dependencies too (dav1d, Opus, SVT-AV1, libvpx, x264, x265)
         if OS_TARGET == "iOS":
             os.makedirs(env_prefix_dir + "lib/", exist_ok=True)
             for dep_lib in glob.glob(build_dir + "ffmpeg-deps-" + ffmpeg_archs[0] + "/lib/*.a"):
                 dep_name = os.path.basename(dep_lib)
-                if dep_name == "libx264.a" and FFMPEG_LICENSE != "gpl":
+                if dep_name in ["libx264.a", "libx265.a"] and FFMPEG_LICENSE != "gpl":
                     continue # left by an ffmpeg_gpl build of the same build directory
                 dep_libs = [build_dir + "ffmpeg-deps-" + arch + "/lib/" + dep_name for arch in ffmpeg_archs]
                 subprocess.check_call(["lipo", "-create"] + dep_libs + ["-output", env_prefix_dir + "lib/" + dep_name])

@@ -36,6 +36,7 @@ on:
           - "libexif,taglib,minivideo"
           - "libavif,libheif,libjxl"
           - "ffmpeg_lgpl"
+          - "ffmpeg_gpl"
 
 #-------------------------------------------------------------------------------
 # Workflow jobs

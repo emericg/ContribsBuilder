@@ -104,7 +104,9 @@ Archive paths start at the folder they're meant to be extracted into:
 | dav1d (AV1 decoder)   | static             | static                  | static                  | libdav1d.a, deployed | static                     |
 | SVT-AV1 (AV1 encoder) | static             | static, x86_64 only     | static                  | static, deployed     | static, armv8 & x86_64    |
 | Opus (audio encoder)  | static             | static                  | static                  | static, deployed     | static                     |
+| libvpx (VP8/VP9)      | static             | static                  | static                  | static, deployed     | static                     |
 | x264 (ffmpeg_gpl)     | static             | static                  | static                  | static, deployed     | static                     |
+| x265 (ffmpeg_gpl)     | static             | static                  | static                  | static, deployed     | static                     |
 | zlib                  | system             | static (built)          | system                  | system               | NDK                        |
 | bzip2                 | system             | —                       | system                  | system               | —                          |
 | lzma                  | system             | —                       | —                       | —                    | —                          |
