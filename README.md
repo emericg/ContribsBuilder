@@ -98,6 +98,7 @@ Archive paths start at the folder they're meant to be extracted into:
 |-----------------------|--------------------|-------------------------|-------------------------|----------------------|----------------------------|
 | Libraries             | shared             | shared                  | shared                  | static               | shared                     |
 | Hardware acceleration | VAAPI, libdrm      | D3D11VA, D3D12VA, DXVA2 | VideoToolbox            | VideoToolbox         | MediaCodec, JNI            |
+| NVIDIA, AMD           | NVENC, NVDEC, CUDA | NVENC, NVDEC, CUDA, AMF | —                       | —                    | —                          |
 | System codecs         | —                  | MediaFoundation         | AudioToolbox            | AudioToolbox         | —                          |
 | Capture, filters      | —                  | —                       | AVFoundation, CoreImage | —                    | —                          |
 | TLS (https)           | OpenSSL 3 (system) | Schannel                | SecureTransport         | SecureTransport      | OpenSSL 3 (KDAB, deployed) |

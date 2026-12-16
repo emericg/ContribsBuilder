@@ -551,6 +551,27 @@ if ffmpeg_selected:
         print("> Downloading " + FILE_libvpx + "...")
         urllib.request.urlretrieve("https://github.com/webmproject/libvpx/archive/refs/tags/v" + VERSION_libvpx + ".tar.gz", src_dir + FILE_libvpx)
 
+# NVIDIA NVENC/NVDEC/CUDA headers (Linux and Windows)
+# 12.1 needs NVIDIA drivers 530.41.03+ (Linux) or 531.61+ (Windows)
+VERSION_ffnvcodec = "12.1.14.1"
+FILE_ffnvcodec = "nv-codec-headers-n" + VERSION_ffnvcodec + ".tar.gz"
+DIR_ffnvcodec = "nv-codec-headers-n" + VERSION_ffnvcodec
+
+if ffmpeg_selected and any(TARGET[0] in ["linux", "windows"] for TARGET in TARGETS):
+    if not os.path.exists(src_dir + FILE_ffnvcodec):
+        print("> Downloading " + FILE_ffnvcodec + "...")
+        urllib.request.urlretrieve("https://github.com/FFmpeg/nv-codec-headers/archive/refs/tags/n" + VERSION_ffnvcodec + ".tar.gz", src_dir + FILE_ffnvcodec)
+
+# AMD AMF headers (Windows)
+VERSION_amf = "1.5.3"
+FILE_amf = "AMF-headers-v" + VERSION_amf + ".tar.gz"
+DIR_amf = "amf-headers-v" + VERSION_amf
+
+if ffmpeg_selected and any(TARGET[0] == "windows" for TARGET in TARGETS):
+    if not os.path.exists(src_dir + FILE_amf):
+        print("> Downloading " + FILE_amf + "...")
+        urllib.request.urlretrieve("https://github.com/GPUOpen-LibrariesAndSDKs/AMF/releases/download/v" + VERSION_amf + "/" + FILE_amf, src_dir + FILE_amf)
+
 ## zlib
 # Windows only (the other platforms have a system zlib), built as a static library linked into FFmpeg
 VERSION_zlib = "1.4"
@@ -631,8 +652,7 @@ def cmake_cross_args(os_target, arch, arch_target):
     @param arch: the architecture being built (multi-architecture targets build each one separately).
     @param arch_target: the target architecture, as used in TARGETS (tells iOS devices and simulators apart).
     @return the CMake arguments, empty for the native builds (Linux and Windows).
-    @note On Apple platforms CMAKE_SYSTEM_PROCESSOR is set too: the libraries pick their SIMD code from it (ex: Opus),
-          and CMake gives the host processor otherwise (ex: arm64 while building x86_64 on Apple Silicon).
+    @note On Apple platforms CMAKE_SYSTEM_PROCESSOR is set too: the libraries pick their SIMD code from it (ex: Opus), and CMake gives the host processor otherwise (ex: arm64 while building x86_64 on Apple Silicon).
     """
     if os_target in ["linux", "windows"]:
         return []
@@ -683,8 +703,7 @@ def ffmpeg_check_dependencies(os_target, arch_target, prefix_dir):
     @param arch_target: the target architecture, as used in TARGETS.
     @param prefix_dir: path of the install prefix.
     @return True if every dependency is a system library, or a library of the install prefix.
-    @note Catches the libraries picked up from the build machine by mistake (ex: a Homebrew dylib, a newer OpenSSL).
-          Unexpected dependencies stop the script on CI (CI environment variable set), and are only reported otherwise.
+    @note Catches the libraries picked up from the build machine by mistake (ex: a Homebrew dylib, a newer OpenSSL). Unexpected dependencies stop the script on CI (CI environment variable set), and are only reported otherwise.
     @note iOS has no shared libraries to check.
     """
     if os_target == "iOS":
@@ -753,17 +772,15 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
     @param arch_target: the target architecture, as used in TARGETS.
     @param build_dir: path of the target build directory, holding the extracted sources.
     @param deps_dir: path of the private install prefix.
-    @return the FFmpeg configure arguments enabling the encoders that were built for this architecture.
+    @return the FFmpeg configure arguments enabling the libraries and headers installed for this architecture.
     @note dav1d and Opus are built everywhere, zlib only on Windows (the other platforms have a system zlib).
-    @note SVT-AV1 is only built for 64-bit architectures (Android armv7 and x86 have no AV1 encoder),
-          and not for Windows arm64 (its GNU style ARM assembly doesn't build with MSVC).
-    @note libvpx is built everywhere, with its own configure (Visual Studio projects built by msbuild on Windows, x86_64 assembly through yasm).
-          The Android x86 and iOS simulator builds have no SIMD code (generic target).
+    @note SVT-AV1 is only built for 64-bit architectures (Android armv7 and x86 have no AV1 encoder), and not for Windows arm64 (its GNU style ARM assembly doesn't build with MSVC).
+    @note libvpx is built everywhere, with its own configure (Visual Studio projects built by msbuild on Windows, x86_64 assembly through yasm). The Android x86 and iOS simulator builds have no SIMD code (generic target).
     @note x264 and x265 are GPL: only built for ffmpeg_gpl.
-    @note x265 is 8-bit only. It has no assembly on Android (except x86_64), iOS arm64 and Windows arm64:
-          its ARM assembly is built by custom commands, without the target flags of these cross builds (or with GNU flags for MSVC).
+    @note x265 is 8-bit only. It has no assembly on Android (except x86_64), iOS arm64 and Windows arm64: its ARM assembly is built by custom commands, without the target flags of these cross builds (or with GNU flags for MSVC).
     @note x265 is C++: FFmpeg links its C++ runtime (libstdc++ on Linux, libc++ on Apple platforms, libc++_shared on Android).
     @note On Windows, x265 reads the registry: its pkg-config file gets advapi32, which x265 leaves out (MinGW links it by default).
+    @note NVIDIA (nv-codec-headers, Linux and Windows) and AMD AMF (Windows) are headers only: FFmpeg loads the driver libraries at runtime, they're not runtime dependencies.
     @note On Android, KDAB's OpenSSL (libssl_3.so, libcrypto_3.so, the build Qt applications ship) gets a pkg-config file: FFmpeg's configure only knows the -lssl -lcrypto names otherwise.
     @note The libraries end up inside the FFmpeg shared libraries, the private prefix isn't deployed (except its static libraries on iOS, where FFmpeg is static too).
     @note On Windows, the static libraries also get the names FFmpeg's MSVC toolchain links ('-ldav1d' > dav1d.lib, and the special case '-lz' > zlib.lib).
@@ -797,6 +814,19 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
         with open(deps_dir + "lib/pkgconfig/openssl.pc", "w", encoding="utf-8") as f:
             f.write("Name: OpenSSL\nDescription: KDAB Android OpenSSL\nVersion: " + ssl_version + "\n")
             f.write("Libs: -L" + ssl_lib_dir + " -lssl_3 -lcrypto_3\nCflags: -I" + ssl_include_dir + "\n")
+
+    if os_target in ["linux", "windows"]:
+        shutil.copytree(build_dir + DIR_ffnvcodec + "/include/ffnvcodec", deps_dir + "include/ffnvcodec", dirs_exist_ok=True)
+        os.makedirs(deps_dir + "lib/pkgconfig/", exist_ok=True)
+        with open(build_dir + DIR_ffnvcodec + "/ffnvcodec.pc.in", encoding="utf-8") as f:
+            ffnvcodec_pc = f.read().replace("@@PREFIX@@", deps_prefix.rstrip("/"))
+        with open(deps_dir + "lib/pkgconfig/ffnvcodec.pc", "w", encoding="utf-8") as f:
+            f.write(ffnvcodec_pc)
+        ffmpeg_args += ["--enable-ffnvcodec", "--enable-cuda", "--enable-cuvid", "--enable-nvdec", "--enable-nvenc"]
+
+    if os_target == "windows":
+        shutil.copytree(build_dir + DIR_amf + "/AMF", deps_dir + "include/AMF", dirs_exist_ok=True)
+        ffmpeg_args.append("--enable-amf")
 
     if not os.path.exists(deps_dir + "lib/libdav1d.a") and not os.path.exists(deps_dir + "lib/dav1d.lib"):
         print("> Building dav1d (" + arch + ")")
@@ -1010,8 +1040,10 @@ for TARGET in TARGETS:
         ffmpeg_sources.append((FILE_libvpx, DIR_libvpx))
         if FFMPEG_LICENSE == "gpl":
             ffmpeg_sources += [(FILE_x264, DIR_x264), (FILE_x265, DIR_x265)]
+        if OS_TARGET in ["linux", "windows"]:
+            ffmpeg_sources.append((FILE_ffnvcodec, DIR_ffnvcodec))
         if OS_TARGET == "windows":
-            ffmpeg_sources.append((FILE_zlib, DIR_zlib))
+            ffmpeg_sources += [(FILE_zlib, DIR_zlib), (FILE_amf, DIR_amf)]
         for ffmpeg_src, ffmpeg_src_dir in ffmpeg_sources:
             if not os.path.isdir(build_dir + ffmpeg_src_dir):
                 print("> Extracting " + ffmpeg_src)
@@ -1125,14 +1157,6 @@ for TARGET in TARGETS:
                     # armasm64 assembles the GNU style ARM assembly through gas-preprocessor.pl
                     ffmpeg_shell_env += "export PATH=" + shlex.quote(msys2_path(DIR_gaspp)) + ":\"$PATH\" && "
                 ffmpeg_cmd = ffmpeg_shell_env + " ".join([shlex.quote(msys2_path(build_dir + DIR_ffmpeg + "/configure"))] + [shlex.quote(a) for a in ffmpeg_args])
-                if msys2_call(ffmpeg_cmd, ffmpeg_build_dir, ffmpeg_env) != 0:
-                    # The CI logs only show configure's last line, the failed test is detailed in its log
-                    config_log = ffmpeg_build_dir + "ffbuild/config.log"
-                    if os.path.exists(config_log):
-                        print("> End of " + config_log + ":")
-                        with open(config_log, encoding="utf-8", errors="replace") as f:
-                            print("".join(f.readlines()[-100:]))
-                    sys.exit(1)
                 ffmpeg_cmd = ffmpeg_shell_env + "make -j" + str(JOBS) + " && make install"
                 if msys2_call(ffmpeg_cmd, ffmpeg_build_dir, ffmpeg_env) != 0:
                     print("ERROR: FFmpeg build failed (" + arch + ")")
