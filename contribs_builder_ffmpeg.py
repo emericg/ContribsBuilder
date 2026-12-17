@@ -1193,6 +1193,9 @@ for TARGET in TARGETS:
                     # armasm64 assembles the GNU style ARM assembly through gas-preprocessor.pl
                     ffmpeg_shell_env += "export PATH=" + shlex.quote(msys2_path(DIR_gaspp)) + ":\"$PATH\" && "
                 ffmpeg_cmd = ffmpeg_shell_env + " ".join([shlex.quote(msys2_path(build_dir + DIR_ffmpeg + "/configure"))] + [shlex.quote(a) for a in ffmpeg_args])
+                if msys2_call(ffmpeg_cmd, ffmpeg_build_dir, ffmpeg_env) != 0:
+                    print("ERROR: FFmpeg configure failed (" + arch + ")")
+                    sys.exit(1)
                 ffmpeg_cmd = ffmpeg_shell_env + "make -j" + str(JOBS) + " && make install"
                 if msys2_call(ffmpeg_cmd, ffmpeg_build_dir, ffmpeg_env) != 0:
                     print("ERROR: FFmpeg build failed (" + arch + ")")
