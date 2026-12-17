@@ -15,7 +15,7 @@ Standalone build scripts for third party "contribs", usable alone or together:
 > Either run them directly from an application contribs/ directory.
 
 > [!NOTE]
-> Or use them from a GitHub action runner, and collect the produced binaries to easily deploy them anywhere later.
+> Or run them from a GitHub action, and collect the produced binaries to easily deploy them anywhere later.
 
 
 ## Build targets

@@ -784,6 +784,7 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
     @note x265 has no assembly on Android (except x86_64), iOS arm64 and Windows arm64: its ARM assembly is built by custom commands, without the target flags of these cross builds (or with GNU flags for MSVC).
     @note x265 is C++: FFmpeg links its C++ runtime (libstdc++ on Linux, libc++ on Apple platforms, libc++_shared on Android).
     @note On Windows, x265 reads the registry: its pkg-config file gets advapi32, which x265 leaves out (MinGW links it by default).
+    @note On Windows, SVT-AV1's pkg-config file loses its Cflags.private (-UEB_DLL): FFmpeg's configure passes it to link.exe, and since FFmpeg 9 an unknown linker option fails the check.
     @note NVIDIA (nv-codec-headers, Linux and Windows) and AMD AMF (Windows) are headers only: FFmpeg loads the driver libraries at runtime, they're not runtime dependencies.
     @note Neither is built for Windows arm64: FFmpeg's configure only allows NVIDIA on x86 and Linux aarch64, and neither vendor ships a Windows on ARM driver for it.
     @note On Android, KDAB's OpenSSL (libssl_3.so, libcrypto_3.so, the build Qt applications ship) gets a pkg-config file: FFmpeg's configure only knows the -lssl -lcrypto names otherwise.
@@ -888,6 +889,13 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
         if not os.path.exists(static_lib("SvtAv1Enc")):
             print("> Building SVT-AV1 (" + arch + ")")
             cmake_build("svtav1", build_dir + DIR_svtav1, ["-DBUILD_APPS=OFF", "-DBUILD_TESTING=OFF", "-DSVT_AV1_LTO=OFF"])
+            if os_target == "windows":
+                svtav1_pc = deps_dir + "lib/pkgconfig/SvtAv1Enc.pc"
+                with open(svtav1_pc, "r+", encoding="utf-8") as pc:
+                    lines = [line for line in pc.read().split("\n") if not line.startswith("Cflags.private:")]
+                    pc.seek(0)
+                    pc.truncate()
+                    pc.write("\n".join(lines))
         ffmpeg_args.append("--enable-libsvtav1")
 
     if FFMPEG_LICENSE == "gpl":
