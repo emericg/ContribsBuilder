@@ -1179,7 +1179,7 @@ for TARGET in TARGETS:
                 ffmpeg_arch = "aarch64" if arch == "arm64" else "x86_64"
                 ffmpeg_deps_prefix = ffmpeg_deps_dir.replace("\\", "/")
                 ffmpeg_args += ["--toolchain=msvc", "--arch=" + ffmpeg_arch,
-                                "--extra-cflags=-MD", "--extra-cflags=-I" + ffmpeg_deps_prefix + "include", "--extra-ldflags=-L" + ffmpeg_deps_prefix + "lib",
+                                "--extra-cflags=-MD", "--extra-cflags=-I" + ffmpeg_deps_prefix + "include", "--extra-ldflags=-libpath:" + ffmpeg_deps_prefix + "lib",
                                 "--enable-d3d11va", "--enable-d3d12va", "--enable-dxva2", "--enable-mediafoundation", "--enable-schannel", "--enable-zlib"]
 
             # Multi-architecture targets install each architecture into its own staging directory
