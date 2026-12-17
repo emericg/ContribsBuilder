@@ -93,8 +93,8 @@ Standalone build scripts for third party "contribs", usable alone or together:
 | libvpx                                | 1.17.0                                |
 | x264 (gpl bundles)                    | git (b35605ac)                        |
 | x265 (gpl bundles)                    | 4.2                                   |
-| nv-codec-headers                      | 12.1.14.1                             |
-| AMF headers (Windows)                 | 1.5.3                                 |
+| nv-codec-headers (Windows x86_64)     | 12.1.14.1                             |
+| AMF headers (Windows x86_64)          | 1.5.3                                 |
 | zlib (Windows)                        | 1.4                                   |
 | gas-preprocessor (tool)               | git (ac183630)                        |
 
@@ -102,7 +102,7 @@ Standalone build scripts for third party "contribs", usable alone or together:
 |---------------------------|---------------------------|---------------------------|---------------------------|---------------------------|---------------------------|
 | Libraries                 | shared                    | shared                    | shared                    | static                    | shared                    |
 | Hardware acceleration     | VAAPI, libdrm             | D3D11VA, D3D12VA, DXVA2   | VideoToolbox              | VideoToolbox              | MediaCodec, JNI           |
-| NVIDIA, AMD               | NVENC, NVDEC, CUDA        | NVENC, NVDEC, CUDA, AMF   | —                         | —                         | —                         |
+| NVIDIA, AMD               | NVENC, NVDEC, CUDA        | NVENC, NVDEC, CUDA, AMF ¹ | —                         | —                         | —                         |
 | System codecs             | —                         | MediaFoundation           | AudioToolbox              | AudioToolbox              | —                         |
 | Capture, filters          | —                         | —                         | AVFoundation, CoreImage   | —                         | —                         |
 | TLS (https)               | OpenSSL 3 (system)        | Schannel                  | SecureTransport           | SecureTransport           | OpenSSL 3 (KDAB binaries) |

@@ -553,23 +553,23 @@ if ffmpeg_selected:
         print("> Downloading " + FILE_libvpx + "...")
         urllib.request.urlretrieve("https://github.com/webmproject/libvpx/archive/refs/tags/v" + VERSION_libvpx + ".tar.gz", src_dir + FILE_libvpx)
 
-## NVIDIA NVENC/NVDEC/CUDA headers (Linux and Windows)
+## NVIDIA NVENC/NVDEC/CUDA headers (Linux, Windows x86_64)
 # 12.1 needs NVIDIA drivers 530.41.03+ (Linux) or 531.61+ (Windows)
 VERSION_ffnvcodec = "12.1.14.1"
 FILE_ffnvcodec = "nv-codec-headers-n" + VERSION_ffnvcodec + ".tar.gz"
 DIR_ffnvcodec = "nv-codec-headers-n" + VERSION_ffnvcodec
 
-if ffmpeg_selected and any(TARGET[0] in ["linux", "windows"] for TARGET in TARGETS):
+if ffmpeg_selected and any(TARGET[0] == "linux" or (TARGET[0] == "windows" and TARGET[1] != "arm64") for TARGET in TARGETS):
     if not os.path.exists(src_dir + FILE_ffnvcodec):
         print("> Downloading " + FILE_ffnvcodec + "...")
         urllib.request.urlretrieve("https://github.com/FFmpeg/nv-codec-headers/archive/refs/tags/n" + VERSION_ffnvcodec + ".tar.gz", src_dir + FILE_ffnvcodec)
 
-## AMD AMF headers (Windows)
+## AMD AMF headers (Windows x86_64)
 VERSION_amf = "1.5.3"
 FILE_amf = "AMF-headers-v" + VERSION_amf + ".tar.gz"
 DIR_amf = "amf-headers-v" + VERSION_amf
 
-if ffmpeg_selected and any(TARGET[0] == "windows" for TARGET in TARGETS):
+if ffmpeg_selected and any(TARGET[0] == "windows" and TARGET[1] != "arm64" for TARGET in TARGETS):
     if not os.path.exists(src_dir + FILE_amf):
         print("> Downloading " + FILE_amf + "...")
         urllib.request.urlretrieve("https://github.com/GPUOpen-LibrariesAndSDKs/AMF/releases/download/v" + VERSION_amf + "/" + FILE_amf, src_dir + FILE_amf)
@@ -785,6 +785,7 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
     @note x265 is C++: FFmpeg links its C++ runtime (libstdc++ on Linux, libc++ on Apple platforms, libc++_shared on Android).
     @note On Windows, x265 reads the registry: its pkg-config file gets advapi32, which x265 leaves out (MinGW links it by default).
     @note NVIDIA (nv-codec-headers, Linux and Windows) and AMD AMF (Windows) are headers only: FFmpeg loads the driver libraries at runtime, they're not runtime dependencies.
+    @note Neither is built for Windows arm64: FFmpeg's configure only allows NVIDIA on x86 and Linux aarch64, and neither vendor ships a Windows on ARM driver for it.
     @note On Android, KDAB's OpenSSL (libssl_3.so, libcrypto_3.so, the build Qt applications ship) gets a pkg-config file: FFmpeg's configure only knows the -lssl -lcrypto names otherwise.
     @note The libraries end up inside the FFmpeg shared libraries, the private prefix isn't deployed (except its static libraries on iOS, where FFmpeg is static too).
     @note On Windows, the static libraries also get the names FFmpeg's MSVC toolchain links ('-ldav1d' > dav1d.lib, and the special case '-lz' > zlib.lib).
@@ -829,7 +830,7 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
             f.write("Name: OpenSSL\nDescription: KDAB Android OpenSSL\nVersion: " + ssl_version + "\n")
             f.write("Libs: -L" + ssl_lib_dir + " -lssl_3 -lcrypto_3\nCflags: -I" + ssl_include_dir + "\n")
 
-    if os_target in ["linux", "windows"]:
+    if os_target == "linux" or (os_target == "windows" and arch != "arm64"):
         shutil.copytree(build_dir + DIR_ffnvcodec + "/include/ffnvcodec", deps_dir + "include/ffnvcodec", dirs_exist_ok=True)
         os.makedirs(deps_dir + "lib/pkgconfig/", exist_ok=True)
         with open(build_dir + DIR_ffnvcodec + "/ffnvcodec.pc.in", encoding="utf-8") as f:
@@ -838,7 +839,7 @@ def ffmpeg_deps(os_target, arch, arch_target, build_dir, deps_dir):
             f.write(ffnvcodec_pc)
         ffmpeg_args += ["--enable-ffnvcodec", "--enable-cuda", "--enable-cuvid", "--enable-nvdec", "--enable-nvenc"]
 
-    if os_target == "windows":
+    if os_target == "windows" and arch != "arm64":
         shutil.copytree(build_dir + DIR_amf + "/AMF", deps_dir + "include/AMF", dirs_exist_ok=True)
         ffmpeg_args.append("--enable-amf")
 
@@ -1076,10 +1077,12 @@ for TARGET in TARGETS:
         ffmpeg_sources.append((FILE_libvpx, DIR_libvpx))
         if FFMPEG_LICENSE == "gpl":
             ffmpeg_sources += [(FILE_x264, DIR_x264), (FILE_x265, DIR_x265)]
-        if OS_TARGET in ["linux", "windows"]:
+        if OS_TARGET == "linux" or (OS_TARGET == "windows" and ARCH_TARGET != "arm64"):
             ffmpeg_sources.append((FILE_ffnvcodec, DIR_ffnvcodec))
         if OS_TARGET == "windows":
-            ffmpeg_sources += [(FILE_zlib, DIR_zlib), (FILE_amf, DIR_amf)]
+            ffmpeg_sources.append((FILE_zlib, DIR_zlib))
+            if ARCH_TARGET != "arm64":
+                ffmpeg_sources.append((FILE_amf, DIR_amf))
         for ffmpeg_src, ffmpeg_src_dir in ffmpeg_sources:
             if not os.path.isdir(build_dir + ffmpeg_src_dir):
                 print("> Extracting " + ffmpeg_src)
